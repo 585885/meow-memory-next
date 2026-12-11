@@ -1,5 +1,14 @@
 # Changelog
 
+## Fork 说明（meow-memory-next）
+
+本仓库是 meow-memory-next，由 **Alisa Mikhailovna Kujou（585885）** 维护：
+
+- 上游：[meow-memory / dsh-meow-memory](https://github.com/Phant0Meow/dsh-meow-memory)（作者 Phant0Meow，MIT），本 fork 继承其 MIT 许可与版权声明。
+- 仓库：https://github.com/585885/meow-memory-next
+- 改动：在上游 **0.34.0 改造版**基础上完成完整的 `meow-memory` → `meow-memory-next` 改名切割（包名、bundle id、工作区目录 `.dsh-meow` → `.meow-memory-next`、环境变量 `MEOW_MEMORY_HOME` → `MEOW_MEMORY_NEXT_HOME`、home 指针），并内置**旧库自动迁移**（工作区与全局两层目录，同盘 rename / 跨盘 copy 降级，目标非空不覆盖、失败不留半成品、幂等）。
+- 功能面（检索门槛、字段加权 BM25、主观层四字段、dream 第 4 组 skill 进化、142ms→28ms 性能优化）沿用上游 0.34.0，详见下方条目。
+
 ## v0.34.0 (2026-11-27)
 
 ### 检索去噪：分数门槛 + 字段加权 + 按分排序

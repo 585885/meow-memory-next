@@ -5,8 +5,11 @@
 
 Memória entre sessões para o [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH).
 
-Versão **0.34.0** ｜ Histórico: [CHANGELOG.md](CHANGELOG.md) ｜ Suporta **dsh 0.1.5**
-> **Aviso de fork**: meow-memory-next é um fork de [meow-memory / dsh-meow-memory](https://github.com/Phant0Meow/dsh-meow-memory) (MIT, por Phant0Meow), renomeado e estendido sobre a versão 0.34.0, sob a licença MIT original com os direitos autorais preservados.
+- **Autor**: Alisa Mikhailovna Kujou（元首 / 585885）
+- **Repositório**: https://github.com/585885/meow-memory-next
+- Versão **0.34.0** ｜ Histórico: [CHANGELOG.md](CHANGELOG.md) ｜ Suporta **dsh 0.1.5**
+
+> **Aviso de fork**: meow-memory-next é mantido por Alisa Mikhailovna Kujou（元首 / 585885） em https://github.com/585885/meow-memory-next, renomeado e estendido a partir da versão 0.34.0 de [meow-memory / dsh-meow-memory](https://github.com/Phant0Meow/dsh-meow-memory) (MIT, autor original Phant0Meow), sob a licença MIT original com os direitos autorais preservados.
 
 
 ## ✨ Recursos
@@ -34,7 +37,7 @@ Versão **0.34.0** ｜ Histórico: [CHANGELOG.md](CHANGELOG.md) ｜ Suporta **ds
 ### Instalação em um comando (recomendada)
 
 ```sh
-dsh plugin --profile web add github:AlisaIsOne/meow-memory-next
+dsh plugin --profile web add github:585885/meow-memory-next
 ```
 
 Um comando instala e já vale: a instalação compila automaticamente (o pacote traz o script `prepare`), monta sozinho, e depois de reiniciar o `dsh web` novas sessões carregam o plugin automaticamente.
@@ -44,7 +47,7 @@ Um comando instala e já vale: a instalação compila automaticamente (o pacote 
 #### Fork em PT-BR
 
 ```sh
-dsh plugin --profile web add github:coutogilson/dsh-meow-memory
+dsh plugin --profile web add github:585885/meow-memory-next
 ```
 
 ### Desinstalação
@@ -175,7 +178,7 @@ contratos de mensagem em um profile isolado, sem chamadas a modelos.
 
 ## 🙏 Agradecimentos
 
-Obrigado a cada contribuidor que faz o meow-memory-next melhorar:
+Obrigado a cada contribuidor do meow-memory upstream — estas mudanças foram herdadas neste fork e fazem o meow-memory-next melhorar:
 
 - **[daveycodez](https://github.com/daveycodez)** — pacote de prompts em inglês e tokenização do inglês ([PR #6](https://github.com/Phant0Meow/dsh-meow-memory/pull/6), lançado na v0.22.0)
 - **[chenmzh](https://github.com/chenmzh)** — injeção de memória como mensagem plugin snapshot independente, resolvendo a poluição do título da sessão ([PR #10](https://github.com/Phant0Meow/dsh-meow-memory/pull/10))

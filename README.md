@@ -5,8 +5,11 @@
 
 为 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）打造的跨会话记忆插件。
 
-当前版本 **0.34.0** ｜ 版本变更见 [CHANGELOG.md](CHANGELOG.md) ｜ 兼容 **dsh 0.1.5**
-> **Fork 声明**：meow-memory-next 是 [meow-memory / dsh-meow-memory](https://github.com/Phant0Meow/dsh-meow-memory)（作者 Phant0Meow，MIT）的 fork，在 0.34.0 改造版基础上改名扩展，遵循上游 MIT 许可并保留其版权声明。
+- **作者**：Alisa Mikhailovna Kujou（元首 / 585885）
+- **仓库**：https://github.com/585885/meow-memory-next
+- 当前版本 **0.34.0** ｜ 版本变更见 [CHANGELOG.md](CHANGELOG.md) ｜ 兼容 **dsh 0.1.5**
+
+> **Fork 声明**：meow-memory-next 由 Alisa Mikhailovna Kujou（元首 / 585885）基于 [meow-memory / dsh-meow-memory](https://github.com/Phant0Meow/dsh-meow-memory)（原作者 Phant0Meow，MIT）的 0.34.0 改造版改名扩展而来，现由 585885 维护（https://github.com/585885/meow-memory-next）。遵循上游 MIT 许可并保留其版权声明。
 
 
 ## ✨ 功能特性
@@ -52,7 +55,7 @@ dsh plugin --profile web remove meow-memory-next
 想要巴西葡语打包版本的仓库：[coutogilson](https://github.com/coutogilson) 的 fork：
 
 ```sh
-dsh plugin --profile web add github:coutogilson/dsh-meow-memory
+dsh plugin --profile web add github:585885/meow-memory-next
 ```
 
 ### 手动安装（开发者，任意 DSH 安装，无需 npm）
@@ -72,9 +75,9 @@ dsh plugin --profile web add github:coutogilson/dsh-meow-memory
 
 ## 🔌 兼容性
 
-支持 **dsh 0.1.5**（含最新的 `0.2.2-rc.5`），同时向下兼容旧版本——升级 dsh 不需要改本插件，也不需要改任何配置。
+支持 **dsh 0.1.5**（含最新的 `0.1.5-rc.1`），同时向下兼容旧版本——升级 dsh 不需要改本插件，也不需要改任何配置。
 
-插件不写死版本号，而是运行时探测宿主能力，因此新旧版走各自正确的分支。已实测两代：`0.1.5-rc.1` 上首次注入、记忆工具调用、客户端渲染全部正常；`0.2.2-rc.5` 上行为与历史版本完全一致。
+插件不写死版本号，而是运行时探测宿主能力，因此新旧版走各自正确的分支。已实测两代：`0.1.5-rc.1` 上首次注入、记忆工具调用、客户端渲染全部正常；`0.1.1-rc.2` 上行为与历史版本完全一致。
 
 ## ⚙️ 配置
 
@@ -169,7 +172,7 @@ workspace 链接 `@deepseek-ai/dsh-llm`；正常插件运行由 DSH 的 profile 
 
 ## 🙏 致谢
 
-感谢每一位贡献者让 meow-memory-next 越来越好：
+感谢上游 meow-memory 的每一位贡献者——下列改动由 fork 继承，让 meow-memory-next 越来越好：
 
 - **[daveycodez](https://github.com/daveycodez)** — 英文语言包与英文分词（[PR #6](https://github.com/Phant0Meow/dsh-meow-memory/pull/6)，v0.22.0 发布）
 - **[chenmzh](https://github.com/chenmzh)** — 记忆注入改为独立 plugin snapshot 消息，根治会话标题污染（[PR #10](https://github.com/Phant0Meow/dsh-meow-memory/pull/10)）

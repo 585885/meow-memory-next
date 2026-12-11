@@ -5,8 +5,11 @@
 
 Cross-session memory for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH).
 
-Version **0.34.0** ｜ Changelog: [CHANGELOG.md](CHANGELOG.md) ｜ Supports **dsh 0.1.5**
-> **Fork notice**: meow-memory-next is a fork of [meow-memory / dsh-meow-memory](https://github.com/Phant0Meow/dsh-meow-memory) (MIT, by Phant0Meow), renamed and extended on top of the 0.34.0 build, under the upstream MIT license with its copyright notice retained.
+- **Author**: Alisa Mikhailovna Kujou（元首 / 585885）
+- **Repository**: https://github.com/585885/meow-memory-next
+- Version **0.34.0** ｜ Changelog: [CHANGELOG.md](CHANGELOG.md) ｜ Supports **dsh 0.1.5**
+
+> **Fork notice**: meow-memory-next is maintained by Alisa Mikhailovna Kujou（元首 / 585885） at https://github.com/585885/meow-memory-next, renamed and extended from the 0.34.0 build of [meow-memory / dsh-meow-memory](https://github.com/Phant0Meow/dsh-meow-memory) (MIT, original author Phant0Meow), under the upstream MIT license with its copyright notice retained.
 
 
 ## ✨ Features
@@ -34,7 +37,7 @@ Version **0.34.0** ｜ Changelog: [CHANGELOG.md](CHANGELOG.md) ｜ Supports **ds
 ### One-command install (recommended)
 
 ```sh
-dsh plugin --profile web add github:AlisaIsOne/meow-memory-next
+dsh plugin --profile web add github:585885/meow-memory-next
 ```
 
 One command and it works: the package compiles itself on install (it ships a `prepare` script), mounts automatically, and new sessions load the plugin after you restart `dsh web`.
@@ -68,7 +71,7 @@ dsh plugin --profile web remove meow-memory-next
 For a build packaged for Brazilian Portuguese, see [coutogilson](https://github.com/coutogilson)'s fork:
 
 ```sh
-dsh plugin --profile web add github:coutogilson/dsh-meow-memory
+dsh plugin --profile web add github:585885/meow-memory-next
 ```
 
 ### By hand (any DSH install, no npm needed)
@@ -187,7 +190,7 @@ profile, without model calls.
 
 ## 🙏 Acknowledgments
 
-Thanks to every contributor who made meow-memory-next better:
+Thanks to every upstream meow-memory contributor — these changes are inherited in this fork and keep meow-memory-next improving:
 
 - **[daveycodez](https://github.com/daveycodez)** — English language pack & tokenizer ([PR #6](https://github.com/Phant0Meow/dsh-meow-memory/pull/6), shipped in v0.22.0)
 - **[chenmzh](https://github.com/chenmzh)** — isolated memory injections into independent plugin snapshot messages, fixing session title pollution ([PR #10](https://github.com/Phant0Meow/dsh-meow-memory/pull/10))
