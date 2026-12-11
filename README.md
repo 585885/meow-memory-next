@@ -9,7 +9,7 @@
 - **仓库**：https://github.com/585885/meow-memory-next
 - 当前版本 **0.34.0** ｜ 版本变更见 [CHANGELOG.md](CHANGELOG.md) ｜ 兼容 **dsh 0.1.5**
 
-> **Fork 声明**：meow-memory-next 由 Alisa Mikhailovna Kujou（元首 / 585885）基于 [meow-memory / dsh-meow-memory](https://github.com/Phant0Meow/dsh-meow-memory)（原作者 Phant0Meow，MIT）的 0.34.0 改造版改名扩展而来，现由 585885 维护（https://github.com/585885/meow-memory-next）。遵循上游 MIT 许可并保留其版权声明。
+> **Fork 声明**：meow-memory-next 由 Alisa Mikhailovna Kujou（585885）基于 [meow-memory / dsh-meow-memory](https://github.com/Phant0Meow/dsh-meow-memory)（原作者 Phant0Meow，MIT）的 0.34.0 改造版改名扩展而来，现由 Alisa Mikhailovna Kujou 维护（https://github.com/585885/meow-memory-next）。遵循上游 MIT 许可并保留其版权声明。
 
 
 ## ✨ 功能特性
