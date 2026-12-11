@@ -5,7 +5,7 @@
 
 为 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）打造的跨会话记忆插件。
 
-- **作者**：Alisa Mikhailovna Kujou（元首 / 585885）
+- **作者**：Alisa Mikhailovna Kujou（585885）
 - **仓库**：https://github.com/585885/meow-memory-next
 - 当前版本 **0.34.0** ｜ 版本变更见 [CHANGELOG.md](CHANGELOG.md) ｜ 兼容 **dsh 0.1.5**
 
