@@ -5,11 +5,11 @@
 
 Cross-session memory for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH).
 
-- **Author**: Alisa Mikhailovna Kujou（元首 / 585885）
+- **Author**: Alisa Mikhailovna Kujou（585885）
 - **Repository**: https://github.com/585885/meow-memory-next
 - Version **0.34.0** ｜ Changelog: [CHANGELOG.md](CHANGELOG.md) ｜ Supports **dsh 0.1.5**
 
-> **Fork notice**: meow-memory-next is maintained by Alisa Mikhailovna Kujou（元首 / 585885） at https://github.com/585885/meow-memory-next, renamed and extended from the 0.34.0 build of [meow-memory / dsh-meow-memory](https://github.com/Phant0Meow/dsh-meow-memory) (MIT, original author Phant0Meow), under the upstream MIT license with its copyright notice retained.
+> **Fork notice**: meow-memory-next is maintained by Alisa Mikhailovna Kujou（585885） at https://github.com/585885/meow-memory-next, renamed and extended from the 0.34.0 build of [meow-memory / dsh-meow-memory](https://github.com/Phant0Meow/dsh-meow-memory) (MIT, original author Phant0Meow), under the upstream MIT license with its copyright notice retained.
 
 
 ## ✨ Features
