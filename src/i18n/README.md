@@ -1,6 +1,6 @@
 # UI language layer / 界面文案层
 
-meow-memory 的界面文案（v0.27.0+）与模型文案分家：
+meow-memory-next 的界面文案（v0.27.0+）与模型文案分家：
 
 | 层 | 文件 | 选谁的语言 | 作用对象 |
 |---|---|---|---|
@@ -18,7 +18,7 @@ DSH 0.1.5+ 的 locale 服务（`@deepseek-ai/dsh-client-locale`）是界面语�
    老宿主 / 受限动态包上整体挂起）；
 2. `ctx.locale.addLanguage({ id: 'pt-br', label: 'Português (Brasil)', fallback: 'en' })`
    把本插件新增的语言挂进「设置 → 通用 → 语言」；
-3. `ctx.locale.register('meow-memory', '<lang>', 字典)` 注册每种语言的字典
+3. `ctx.locale.register('meow-memory-next', '<lang>', 字典)` 注册每种语言的字典
    （zh / en 是宿主内置语言，只注册字典、不重复声明目录项）；
 4. `ctx.locale.subscribe` 订阅切换，`onUiLocaleChange` 广播给 UI。
 

@@ -1,5 +1,5 @@
 /**
- * meow-memory v2 核心模块冒烟测试（不依赖 cordis/apply）。
+ * meow-memory-next v2 核心模块冒烟测试（不依赖 cordis/apply）。
  * 直接驱动 lib 里的 db / bm25 / migrate / inject / reflect。
  * 用法：node smoke.mjs
  */
@@ -25,7 +25,7 @@ const u1 = db.insert({ level: 'user', content: '用户偏好中文交流，先�
 const p1 = db.insert({ level: 'project', content: 'femGen 集成 dsh 插件的设计定稿', project: 'femo', title: 'femGen 集成' })
 const f1 = db.insert({ level: 'fact', content: 'Node v22 自带 node:sqlite 可用', project: 'dsh' })
 const l1 = db.insert({ level: 'lesson', content: '每轮注入没意义，模型能看见上下文', corrected: 1 })
-const t1 = db.insert({ level: 'topic', content: '【起因】重构记忆插件【经过】设计讨论【结果】未定', title: 'meow-memory 重构', goal: '让记忆插件 v2 上线' })
+const t1 = db.insert({ level: 'topic', content: '【起因】重构记忆插件【经过】设计讨论【结果】未定', title: 'meow-memory-next 重构', goal: '让记忆插件 v2 上线' })
 
 check('all six levels insert', db.count('soul') === 1 && db.count('user') === 1 && db.count('project') === 1 &&
   db.count('fact') === 1 && db.count('lesson') === 1 && db.count('topic') === 1)
@@ -47,7 +47,7 @@ check('update status', upd && db.list('topic', { status: 'stale' }).length === 1
 
 // ── migrate ────────────────────────────────────────────────────────────────
 const ws2 = mkdtempSync(join(tmpdir(), 'mm-mig-'))
-mkdirSync(join(ws2, '.dsh-meow'), { recursive: true })
+mkdirSync(join(ws2, '.meow-memory-next'), { recursive: true })
 const legacy = [
   '# PROJECT.md — 项目记忆',
   '',
@@ -72,14 +72,14 @@ const legacy = [
   '## 用户偏好 (preference)',
   '- 改 dsh 原文前先备份',
 ].join('\n')
-writeFileSync(join(ws2, '.dsh-meow', 'PROJECT.md'), legacy, 'utf8')
+writeFileSync(join(ws2, '.meow-memory-next', 'PROJECT.md'), legacy, 'utf8')
 
 const { migrateLegacy } = await import('./lib/index.js')
 const db2 = new MemoryDb(memoryDbPath(ws2))
 const n = migrateLegacy(db2, ws2)
 check('migrate returns count', n === 8, `got ${n}`)
-check('migrate renames file', existsSync(join(ws2, '.dsh-meow', 'PROJECT.md.imported')))
-check('migrate removed original', !existsSync(join(ws2, '.dsh-meow', 'PROJECT.md')))
+check('migrate renames file', existsSync(join(ws2, '.meow-memory-next', 'PROJECT.md.imported')))
+check('migrate removed original', !existsSync(join(ws2, '.meow-memory-next', 'PROJECT.md')))
 const souls = db2.list('soul')
 const users = db2.list('user')
 check('core line → soul', souls.length === 1 && souls[0].content.includes('长期协作伙伴'), `soul=${souls.length}`)
@@ -100,28 +100,28 @@ check('migrate idempotent', n2 === null)
 const { buildInjection, buildHitInjection, setCurrentProject } = await import('./lib/index.js')
 db2.insert({ level: 'fact', content: '3081 端口是喵版 dsh', project: 'dsh', created_at: Date.now() })
 db2.insert({ level: 'soul', content: '我是用户的长期协作伙伴。', created_at: Date.now() })
-const inj = buildInjection(db2, ws2, 'test-session-1', '3081 现在什么状态？', { hitTopK: 3 }, '.dsh-meow')
+const inj = buildInjection(db2, ws2, 'test-session-1', '3081 现在什么状态？', { hitTopK: 3 }, '.meow-memory-next')
 check('injection produced', inj !== null)
 if (inj) {
   check('injection has soul block', inj.text.includes('【关于你】'))
   check('injection has user block', inj.text.includes('【关于user】'))
   check('injection has guide', inj.text.includes('【记忆导引】') && inj.text.includes('用户的所有 project：'))
   check('injection has no legacy prompt separator', !inj.text.includes('===== 长期记忆结束 =====') && !inj.text.includes('本轮用户prompt：'))
-  check('injected ids recorded', readFileSync(join(ws2, '.dsh-meow', 'sessions', 'test-session-1.json'), 'utf8').includes(inj.injectedIds[0]))
+  check('injected ids recorded', readFileSync(join(ws2, '.meow-memory-next', 'sessions', 'test-session-1.json'), 'utf8').includes(inj.injectedIds[0]))
 }
 // 已注入过的命中不再重复注入
-const inj2 = buildInjection(db2, ws2, 'test-session-1', '3081 又怎么了？', { hitTopK: 3 }, '.dsh-meow')
+const inj2 = buildInjection(db2, ws2, 'test-session-1', '3081 又怎么了？', { hitTopK: 3 }, '.meow-memory-next')
 check('dedup across sessions file', inj2 === null || !inj2.text.includes('3081 端口是喵版 dsh'))
 // 命中链路（独立于首轮注入）：新 session 命中
-setCurrentProject(ws2, 'test-session-2', 'dsh', '.dsh-meow')
-const inj3 = buildHitInjection(db2, ws2, 'test-session-2', '3081 又怎么了？', { hitTopK: 3 }, '.dsh-meow')
+setCurrentProject(ws2, 'test-session-2', 'dsh', '.meow-memory-next')
+const inj3 = buildHitInjection(db2, ws2, 'test-session-2', '3081 又怎么了？', { hitTopK: 3 }, '.meow-memory-next')
 check('new session gets hits', inj3 !== null && inj3.text.includes('3081 端口是喵版 dsh'))
 
 // ── reflect 消息 ───────────────────────────────────────────────────────────
 const { buildReflectMessage } = await import('./lib/index.js')
 const db3 = new MemoryDb(memoryDbPath(ws))
-const msg = buildReflectMessage(ws, '我们讨论一下猫眼插件的模型部署', '.dsh-meow')
-check('reflect message produced', msg.content.some((b) => b.type === 'text' && b.text.includes('[meow-memory-reflect] 记忆反思任务')))
+const msg = buildReflectMessage(ws, '我们讨论一下猫眼插件的模型部署', '.meow-memory-next')
+check('reflect message produced', msg.content.some((b) => b.type === 'text' && b.text.includes('[meow-memory-next-reflect] 记忆反思任务')))
 const txt = msg.content.map((b) => b.text ?? '').join('')
 check('reflect has new-format sections', txt.includes('【一】') && txt.includes('【三】') && txt.includes('8-13'))
 

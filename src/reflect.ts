@@ -1,5 +1,5 @@
 /**
- * meow-memory v2 — ReAct 任务结束后的自动反思。
+ * meow-memory-next v2 — ReAct 任务结束后的自动反思。
  *
  * 触发：一次任务（单个 turn）内连续 react（工具）step ≥ reflectTurns（默认 7）
  * 后，在该轮结束时触发一次；单次简单工具调用不触发。顶层会话、本 turn 未反思过、
@@ -10,12 +10,12 @@
  */
 
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
-import { getDb } from './db.js'
+import { getDb, type MemoryRow } from './db.js'
 import { keyedValue, resolveSlotText } from './prompt-loader.js'
 import { PLUGIN_SOURCE, isMeowSource } from './source.js'
 
 /** 反思消息识别标记（防同 turn 重复反思）。 */
-export const REFLECT_MARKER = '[meow-memory-reflect]'
+export const REFLECT_MARKER = '[meow-memory-next-reflect]'
 
 export function scanTurn(events: readonly unknown[]): {
   sawToolCall: boolean
@@ -120,10 +120,77 @@ export function consecutiveToolSteps(events: readonly unknown[]): number {
   return best
 }
 
-export function buildReflectMessage(workspace: string, turnText: string, dir = '.dsh-meow'): ReturnType<typeof createUserMessage> {
+// ── 技能候选采集（0.34.0） ─────────────────────────────────────────────────
+// 反思轮只负责「捡进候选池」，不做价值判断：判断在 dream 的进化轮（那边真的写文件，
+// 写不写由模型定，写完按文件是否存在反判状态）。这里硬做判断只会把好经验漏掉，
+// 多捡一条不值得的代价很小——进化轮会把它标 rejected。
+
+/** 可复用经验的信号词：反思期的 lesson 大多是「这次踩了什么」，带这类泛化措辞的
+ *  才是「换个场景还成立」的候选。纯原子事实（谁在几点做了啥）不该进池。 */
+const SKILL_SIGNAL = /下次|以后|教训|不要再|别再|凡是|统一|约定|规范|踩坑|必须|务必|记住|never|always|next time|lesson/i
+/** 只看最近 24h 内的 lesson：更早的早该被上一次反思捡过，重复扫会把旧经验翻新成候选。 */
+const CANDIDATE_WINDOW_MS = 24 * 3600_000
+/** 候选名上限：name 是去重键，太长会把同一条经验的不同写法拆成多条候选。 */
+const CANDIDATE_NAME_CHARS = 24
+
+/** db 侧技能候选方法的结构化视图（db.ts 由另一位工程师实现；缺失时 try/catch 降级）。 */
+interface SkillCandidateStore {
+  listSkillCandidates(status?: string, limit?: number): Array<{ id: string; name: string; source_memory: string | null }>
+  addSkillCandidate(input: { name: string; summary: string; sourceMemory?: string; sessionId?: string }): string
+}
+
+/** 候选名：取正文第一句截断。名字必须稳定可复现——同一条 lesson 反复反思会算出同一个
+ *  名字，去重才有效；用时间戳/随机片段会让每次反思都新增一条重复候选。 */
+function candidateName(content: string): string {
+  const flat = content.replace(/\s+/g, ' ').trim().replace(/^[-*•\d.、)）\s]+/, '')
+  const first = flat.split(/[。；;！!？?]/)[0] ?? flat
+  return (first.trim().slice(0, CANDIDATE_NAME_CHARS) || flat.slice(0, CANDIDATE_NAME_CHARS)).trim()
+}
+
+/** 本窗口最近的可复用 lesson → 1 条技能候选。每轮最多 1 条（用户要求），
+ *  按 name 与来源记忆双重去重。任何失败都静默——候选池是增量功能，
+ *  绝不能让 db 方法缺失或一条脏数据把反思本身搞挂。 */
+function captureSkillCandidate(db: ReturnType<typeof getDb>, sessionId: string | undefined): void {
+  if (typeof sessionId !== 'string' || sessionId.length === 0) return
+  try {
+    const store = db as unknown as SkillCandidateStore
+    const existing = store.listSkillCandidates()
+    const names = new Set(existing.map((c) => c.name))
+    const sources = new Set(existing.map((c) => c.source_memory).filter((x): x is string => typeof x === 'string' && x.length > 0))
+    const now = Date.now()
+    let best: MemoryRow | undefined
+    for (const r of db.list('lesson', { status: 'active' })) {
+      if (sessionId !== undefined && r.source_session !== sessionId) continue // 有会话 id 就只捡本窗口自己攒的教训
+      if (now - r.created_at > CANDIDATE_WINDOW_MS) continue
+      if (sources.has(r.id)) continue // 这条记忆已经是候选的出处了
+      const text = r.content.replace(/\s+/g, ' ').trim()
+      if (text.length < 40) continue // 太短的多半是原子事实，没有可复用性
+      if (!SKILL_SIGNAL.test(text)) continue
+      if (best === undefined || r.updated_at > best.updated_at) best = r
+    }
+    if (best === undefined) return
+    const name = candidateName(best.content)
+    if (name.length === 0 || names.has(name)) return
+    store.addSkillCandidate({
+      name,
+      summary: best.content.replace(/\s+/g, ' ').trim().slice(0, 400),
+      sourceMemory: best.id,
+      sessionId,
+    })
+  } catch {
+    /* db 方法未就绪/写失败：本轮不产候选（进化轮自然没得做，不影响反思） */
+  }
+}
+
+export function buildReflectMessage(workspace: string, turnText: string, dir = '.meow-memory-next', sessionId?: string): ReturnType<typeof createUserMessage> {
   const db = getDb(workspace, dir)
   // 文案外置（v0.19.0）：prompts/zh/reflect.md，{projectList} 占位符填充；改文件下一次反思即生效。
   const prompt = resolveSlotText('reflect', { projectList: projectNamesText(db.listProjectNames()) })
+  // 候选采集挂在这里而不是另设钩子：reflection 的唯一入口就是这个函数（index.ts 的
+  // turn-stopping 调它），在本窗口的 lesson 刚写完之后跑，正是取素材的时机。
+  // sessionId 可选：宿主还只传三个参数时退化为「本工作区库」范围——记忆库本来就按
+  // 工作区分库，跨窗口的 lesson 同属一个项目，进候选池不算错，只是范围宽一点。
+  captureSkillCandidate(db, sessionId)
   const text = `${REFLECT_MARKER} ${prompt}`
   return createUserMessage({ content: [{ type: 'text', text }], source: PLUGIN_SOURCE })
 }

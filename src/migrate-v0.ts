@@ -22,7 +22,7 @@ import { join, relative, dirname } from 'node:path'
 import { homedir } from 'node:os'
 import { activeHomeDir } from './home-dir.js'
 
-const PLUGIN = 'meow-memory'
+const PLUGIN = 'meow-memory-next'
 const META_SECTION_NAME = '__meta__'
 const PLUGIN_MARKER = `"plugin":"${PLUGIN}"`
 const MEMORY_KEY = '"memory":'
@@ -340,7 +340,7 @@ export async function ensureV0SessionsMigrated(projectDir: string, log: (m: stri
   if (state.migrated === true) return { ran: false, reason: 'already-migrated' }
   const home = process.env.DSH_HOME || join(homedir(), '.dsh')
   if (!existsSync(home)) {
-    log('meow-memory migrate-v0: DSH_HOME not found, skip')
+    log('meow-memory-next migrate-v0: DSH_HOME not found, skip')
     return { ran: false, reason: 'no-home' }
   }
   const report: MigrateReport = { ran: true, scanned: 0, filesMigrated: 0, linesMigrated: 0, errors: [] }
@@ -371,8 +371,8 @@ export async function ensureV0SessionsMigrated(projectDir: string, log: (m: stri
       lines: report.linesMigrated,
     })
   } else {
-    log(`meow-memory migrate-v0: ${report.errors!.length} file(s) failed; NOT setting migrated flag (will retry next boot)`)
+    log(`meow-memory-next migrate-v0: ${report.errors!.length} file(s) failed; NOT setting migrated flag (will retry next boot)`)
   }
-  log(`meow-memory migrate-v0: done. scanned=${report.scanned} filesMigrated=${report.filesMigrated} linesMigrated=${report.linesMigrated} errors=${report.errors!.length}`)
+  log(`meow-memory-next migrate-v0: done. scanned=${report.scanned} filesMigrated=${report.filesMigrated} linesMigrated=${report.linesMigrated} errors=${report.errors!.length}`)
   return report
 }

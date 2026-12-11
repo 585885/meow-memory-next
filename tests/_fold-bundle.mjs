@@ -1,7 +1,7 @@
 // src/client-fold.ts
-var REFLECT_MARKER = "[meow-memory-reflect]";
-var DREAM_MARKER = "[meow-memory-dream]";
-var PLUGIN_NAME = "meow-memory";
+var REFLECT_MARKER = "[meow-memory-next-reflect]";
+var DREAM_MARKER = "[meow-memory-next-dream]";
+var PLUGIN_NAME = "meow-memory-next";
 function turnOf(node) {
   const location = node.location;
   if (location?.kind === "turn") return location.turn?.turn;

@@ -1,11 +1,16 @@
-# meow-memory 🐱📝
+# meow-memory-next 🐱📝
 
 | [中文](README.md) | [English](README.en.md) | [Português (BR)](README.pt-br.md) | [MIT License](LICENSE) |
 | :---: | :---: | :---: | :---: |
 
 为 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）打造的跨会话记忆插件。
 
-当前版本 **0.31.0** ｜ 版本变更见 [CHANGELOG.md](CHANGELOG.md) ｜ 兼容 **dsh 0.1.5**
+- **作者**：Alisa Mikhailovna Kujou（元首 / 585885）
+- **仓库**：https://github.com/585885/meow-memory-next
+- 当前版本 **0.34.1** ｜ 版本变更见 [CHANGELOG.md](CHANGELOG.md) ｜ 兼容 **dsh 0.1.5**
+
+> **Fork 声明**：meow-memory-next 由 Alisa Mikhailovna Kujou（元首 / 585885）基于 [meow-memory / dsh-meow-memory](https://github.com/Phant0Meow/dsh-meow-memory)（原作者 Phant0Meow，MIT）的 0.34.0 改造版改名扩展而来，现由 585885 维护（https://github.com/585885/meow-memory-next）。遵循上游 MIT 许可并保留其版权声明。
+
 
 ## ✨ 功能特性
 
@@ -13,12 +18,17 @@
 - **首轮注入（长期记忆块）**：第一条用户消息前注入 soul / user / 设计原则 / 记忆导引。记忆作为独立 plugin snapshot 消息放在真实 user 消息之前，**不改写用户 prompt**；**首轮不跑关键词命中**（命中从第二轮起）。
 - **每消息关键词命中**：从第二条用户消息起，每条真实用户消息检索 fact/lesson/rules/topic（全局 + 当前 project 锚定），top-2 命中注入。命中基于**条目关键词**而非全文。
 - **当前 project 锚定**：带 project 参数即锚定该会话的当前项目；未锚定时命中只搜全局（用户闲聊不误伤）。
-- **缓存友好设计**：静态 `meow-memory:guide` section 在 system prompt 中注册一次——文本恒定，破坏不了 provider 的 KV 缓存。
+- **缓存友好设计**：静态 `meow-memory-next:guide` section 在 system prompt 中注册一次——文本恒定，破坏不了 provider 的 KV 缓存。
 - **压缩后重注入**：会话压缩后，下一轮自动重新注入长期记忆快照 + 本会话查阅过的项目全景 + 本会话写入过的记忆原文，AI 不会因为压缩突然失忆。
 - **七层之上的三件事**：写入自动去重合并、按 `updated_at` 展示记忆时间戳、全局信息用全局标记（区别于留空）。
 - **按窗口 dream**：窗口空闲 ≥3 小时即允许整理，由该窗口自己的主 agent 分三轮处理（原子记忆 / topic / 项目总结），**峰时抑制**（默认北京时间 09:00–12:00、14:00–18:00，API 峰谷电价峰时）不触发。也可敲 `/dream` 立刻手动整理。
+- **检索去噪**：分数门槛（`minScore 6` / 首名×0.35 / 保底 3 条）+ **字段加权 BM25**（keywords ×3、triggers/domain ×2、正文 ×1）+ 按分排序；`memory_search` 回执带 `dropped`，说清裁掉了多少条字面沾边的命中。
+- **主观层**：条目可带 `stance`（我怎么理解这件事）、`affect`（情绪，`标签:强度`）、`triggers`（哪些提问该命中我）、`domain`（受控标签）——注入时连同「我的理解」一起给 AI，记的不只是发生了什么。
+- **反思轮自我进化**：dream 第 4 组 consume 反思登记的候选，把可复用的经验写成 `skills/<slug>/SKILL.md`（按文件是否落盘判状态，不靠模型自述）；配置 `evolve.{enabled,maxPerRound}`。
+- **更快**：词频表随分词缓存、`df` 只数查询词——真实库（751 条 active）单次检索 142ms → **28ms**，每消息命中链路约 6ms；31 个索引 + dream 收尾自动 WAL checkpoint。
+- **dream 收尾自动剪枝**：整理完顺手做数据库保养——WAL checkpoint（TRUNCATE）、`dream_meta` 超出 20000 字截断、dream 日志只留最近 200 条。三步都包在 try/catch 里，失败不抛错、不影响整理结果。
 - **反思**：单次任务内连续 ≥7 个工具 step 后，插件询问模型自上次整理以来是否有值得记忆的内容。最后工具是 `memory_*` 视为已主动记忆、不重复反思。
-- **外部记忆库信任门**：工作区自带的 `.dsh-meow` 若非本机创建（如 clone 的外部仓库），默认暂停注入/检索/整理——首轮提示一次，`/meow-trust` 一键信任、即刻生效；本机创建与升级前打开过的工作区自动信任，正常使用零感知。
+- **外部记忆库信任门**：工作区自带的 `.meow-memory-next` 若非本机创建（如 clone 的外部仓库），默认暂停注入/检索/整理——首轮提示一次，`/meow-trust` 一键信任、即刻生效；本机创建与升级前打开过的工作区自动信任，正常使用零感知。
 - **客户端 UI**：注入文本折叠成横条、反思/dream 轮折叠成一条可展开的卡片、会话列表显示 dream 状态图标（🌙 已整理 / 呼吸灯 进行中 / 灰月牙斜杠 已跳过）。
 - **无需另装运行时依赖**：`node:sqlite` + esbuild 产物（`lib/index.js`）；`schemastery` 和 `dsh-llm` 由 DSH 宿主解析提供。**无原生模块。**
 
@@ -27,7 +37,7 @@
 ### 一键安装（推荐）
 
 ```sh
-dsh plugin --profile web add github:Phant0Meow/dsh-meow-memory
+dsh plugin --profile web add github:585885/meow-memory-next
 ```
 
 一条命令装完即生效：安装时自动编译（包内含 `prepare` 脚本），自动挂载，重启 `dsh web` 后新会话自动加载插件。
@@ -37,7 +47,7 @@ dsh plugin --profile web add github:Phant0Meow/dsh-meow-memory
 ### 卸载
 
 ```sh
-dsh plugin --profile web remove meow-memory
+dsh plugin --profile web remove meow-memory-next
 ```
 
 ### PT-BR Fork
@@ -45,7 +55,7 @@ dsh plugin --profile web remove meow-memory
 想要巴西葡语打包版本的仓库：[coutogilson](https://github.com/coutogilson) 的 fork：
 
 ```sh
-dsh plugin --profile web add github:coutogilson/dsh-meow-memory
+dsh plugin --profile web add github:585885/meow-memory-next
 ```
 
 ### 手动安装（开发者，任意 DSH 安装，无需 npm）
@@ -54,12 +64,12 @@ dsh plugin --profile web add github:coutogilson/dsh-meow-memory
 
    ```sh
    mkdir -p ~/.dsh/profiles/web/node_modules
-   ln -s /path/to/meow-memory ~/.dsh/profiles/web/node_modules/meow-memory
+   ln -s /path/to/meow-memory-next ~/.dsh/profiles/web/node_modules/meow-memory-next
    ```
 
    （Windows：`New-Item -ItemType Junction ...` —— NTFS junction，无需管理员权限。）
 
-2. 把 `meow-memory` 加进 profile `package.json` 的 `dsh.profile.bundles`。
+2. 把 `meow-memory-next` 加进 profile `package.json` 的 `dsh.profile.bundles`。
 
 3. 重启 `dsh web`。新会话自动加载插件。
 
@@ -71,14 +81,14 @@ dsh plugin --profile web add github:coutogilson/dsh-meow-memory
 
 ## ⚙️ 配置
 
-所有字段均可选（profile patch 或 `cordis.patch.yml`）。**也可以不手编文件**：DSH 设置页里有本插件的「喵记忆」标签页（与「通用」「模型」平级），下面这些项全部图形化可改、字段级保存、可单项恢复默认（恢复默认 = 回到插件出厂默认，不受 patch 基线影响）；保存后热重载/重启 meow-memory 插件生效。
+所有字段均可选（profile patch 或 `cordis.patch.yml`）。**也可以不手编文件**：DSH 设置页里有本插件的「喵记忆」标签页（与「通用」「模型」平级），下面这些项全部图形化可改、字段级保存、可单项恢复默认（恢复默认 = 回到插件出厂默认，不受 patch 基线影响）；保存后热重载/重启 meow-memory-next 插件生效。
 
 ```yaml
-- id: meow-memory
-  name: 'meow-memory'
+- id: meow-memory-next
+  name: 'meow-memory-next'
   config:
     enabled: true          # 总开关
-    projectDir: '.dsh-meow' # 记忆目录（相对工作区）
+    projectDir: '.meow-memory-next' # 记忆目录（相对工作区）
     promptLang: 'zh'       # ⚠️ 首次使用建议显式配置（见下方说明）
     hitTopK: 2             # 每条用户消息关键词命中的条目数上限
     dream:
@@ -162,7 +172,7 @@ workspace 链接 `@deepseek-ai/dsh-llm`；正常插件运行由 DSH 的 profile 
 
 ## 🙏 致谢
 
-感谢每一位贡献者让 meow-memory 越来越好：
+感谢上游 meow-memory 的每一位贡献者——下列改动由 fork 继承，让 meow-memory-next 越来越好：
 
 - **[daveycodez](https://github.com/daveycodez)** — 英文语言包与英文分词（[PR #6](https://github.com/Phant0Meow/dsh-meow-memory/pull/6)，v0.22.0 发布）
 - **[chenmzh](https://github.com/chenmzh)** — 记忆注入改为独立 plugin snapshot 消息，根治会话标题污染（[PR #10](https://github.com/Phant0Meow/dsh-meow-memory/pull/10)）

@@ -5,6 +5,7 @@ Look back over your chat history.
 1. Projects already in the memory store: {projectList}. Do you think a new project should be added? -> Add a memory for the new project.
 2. Were you corrected by the user? Were you praised? Did you hit any pitfalls, and how did you solve them in the end? Store these as lesson memories.
 - Record your mistakes, but also your own excellent performances, the pitfalls you hit, and how you cleverly solved the problems in the end.
+- If the lesson still holds in a different task or a different project (a reusable experience), write "when will I meet this again + how to do it" into the content — the dream skill-distillation round picks those up and turns them into skills. The test: does it still hold after changing the scenario? If it only held this once, do not write it as general experience.
 - If it is something the user corrected, keep the corrected flag;
 3. Add entries at your discretion when any of these apply:
 - Did the user state a communication / working / coding preference? -> Global preferences go in user; project-specific ones go in project.
@@ -27,5 +28,6 @@ Look back over your chat history.
 - Prefer core entities, the semantic center, proper nouns.
 - Plain dictionary form: the tokenizer stems English words, so a singular noun already matches its plural; skip stopwords, they retrieve nothing.
 3. If you think there is nothing important and nothing to add or update, just reply "no memory needed" and call no tools at all.
+4. New entries should carry the subjective layer and retrieval cues where possible: stance (your judgment on the matter, one sentence — do not restate content), affect (`label:strength 1-5`, only what is really there; inventing feelings is worse than omitting), triggers (3-5 questions of the form "how would the user ask so this should surface?", 4-24 chars each, in the asker's own words), domain (controlled `prefix:topic`, e.g. `dsh:plugin` / `game:lagrange` / `doc:signature` / `QQ:bridge`). Retrieval is literal, so an entry without triggers will not be found once the user words it differently.
 
 You can call several tools in one turn — please finish every tool call for this task in a single response.

@@ -1,12 +1,12 @@
 /**
- * meow-memory v2 — 喵版跨会话记忆插件（host 端）。
+ * meow-memory-next v2 — 喵版跨会话记忆插件（host 端）。
  *
  * 设计（2026-08-15 与用户拍板）：
  * - SQLite 结构化存储（node:sqlite，宿主同款），每 level 一表：
  *   soul / user / project / fact / lesson / topic / rules；id=时间前缀（排序=创建顺序）。
  * - 注入：会话开头 soul/user 全量 + 记忆导引（project/topic 标题列表，正文自取）
  *   + 第一条用户消息关键词命中 fact/lesson 短条目；无每轮注入。
- * - 去重：.dsh-meow/sessions/<sessionId>.json 记录本会话注入过的 memory id。
+ * - 去重：.meow-memory-next/sessions/<sessionId>.json 记录本会话注入过的 memory id。
  * - 工具：memory_remember / memory_search / memory_read / memory_update
  *   + memory_dream（手动整理本窗口）。
  * - 反思：干过活的 turn 结束后引导模型记忆——【一】新记忆（project 列表/纠正/偏好）、
@@ -73,7 +73,7 @@ const WELCOME_GUIDE_SEEN_ID = '__welcomeGuide__'
 const FIRST_CREATE_NOTICE_SEEN_ID = '__firstCreateNotice__'
 import { collectDreamStates, headerOf, DreamStateBroadcast, type PersistedSessionLike } from './dream-signal.js'
 
-export const name = 'meow-memory'
+export const name = 'meow-memory-next'
 export const inject = ['tools']
 
 /** 记忆来源机器元数据，供前端与下游消费，解耦于自然语言文本。 */
@@ -159,7 +159,7 @@ function perfEvent(): void {
 }
 
 // ── 主目录日志清扫（48h 保留 + perf.log 大小轮转；用户拍板 2026-09-24） ──────
-// 白名单精确点名，绝不 glob 目录——~/.dsh-meow 下还住着 window-index.json、
+// 白名单精确点名，绝不 glob 目录——~/.meow-memory-next 下还住着 window-index.json、
 // migrate-v0-state.json(.bak)、prompts/ 等非日志住户。判定用文件 mtime（append
 // 天然维护，恒等于最后一行的时刻，零解析）；双实例共享本目录时，活跃实例持续
 // 刷新 mtime，天然防误删活日志。单文件失败（占用/权限）静默跳过，下次启动再试。
@@ -213,9 +213,9 @@ const config = z.object({
   /** 总开关：false 时注入、反思、工具全部停用。 */
   enabled: z.boolean().default(true),
   /** 记忆目录（相对工作区）。 */
-  projectDir: z.string().default('.dsh-meow'),
+  projectDir: z.string().default('.meow-memory-next'),
   /** 全局目录（实例级数据家：日志/window-index/prompts 覆盖层/migrate 状态）。
-   *  'default'=平台用户主目录 | 'dsh-storage'=<DSH home>/storages/meow-memory |
+   *  'default'=平台用户主目录 | 'dsh-storage'=<DSH home>/storages/meow-memory-next |
    *  'plugin-root'=<插件根>/storage | 绝对路径=自定义。''/缺省=默认。
    *  变更即自动迁移旧目录内容（同盘移动/跨盘复制，旧目录绝不自动删）。 */
   homeDir: z.string().required(false),
@@ -249,7 +249,7 @@ const config = z.object({
   /** prompt 语言（prompts/<lang>/ 语言包目录名）：决定注入/反思/dream 文案、工具
    *  描述与 BM25 分词的语言。**首次使用建议显式配置**——记忆条目语言必须与 BM25
    *  关键词语言一致，否则检索匹配率崩（详见 README）。zh=内置默认；en 等社区语言包
-   *  放 lib/prompts/（随包）或 homedir/.dsh-meow/prompts/（实例覆盖，可只覆盖部分槽位）。
+   *  放 lib/prompts/（随包）或 homedir/.meow-memory-next/prompts/（实例覆盖，可只覆盖部分槽位）。
    *  不设置（undefined）：运行时按 zh 跑，且插件生效后的第一条真实用户消息会注入
    *  「首次设置」引导任务（AI 判断用户语言并完成配置，每会话至多提醒一次）。 */
   promptLang: z.string().required(false),
@@ -270,6 +270,15 @@ const config = z.object({
       timeZone: z.string().default('Asia/Shanghai'),
       /** rules 防 churn（测评 2026-08-25）：updated_at 距今超该天数的稳定准则不进 dream 第 1 轮清单；0=不过滤。 */
       rulesReviewDays: z.number().min(0).default(DEFAULT_RULES_REVIEW_DAYS),
+    })
+    .default({}),
+  /** v0.34.0 自我进化：反思/整理时把可复用的做法写成 skill（~\.dsh\/skills\/<slug>\/SKILL.md）。
+   *  默认开——元首的诉求是「反思环节加上自我进化的部分」，关掉等于没这个版本。 */
+  evolve: z
+    .object({
+      enabled: z.boolean().default(true),
+      /** 每轮最多产出几条 skill：写多了就是刷文件，没人读等于没写。 */
+      maxPerRound: z.number().min(0).max(10).default(2),
     })
     .default({}),
   /** 记忆停用工作区名单（#28）：cwd 精确匹配（路径归一：斜杠统一 + 去尾斜杠 + 大小写
@@ -318,7 +327,7 @@ export { config as Config }
 // applyInner 解析配置时把 user 层字段级合并进 patch config（用户改过的字段以
 // 设置页为准）。生效时机=config 在 apply 时解析 → 设置页保存后需热重载/重启插件。
 
-export const SETTINGS_NS = 'meow-memory'
+export const SETTINGS_NS = 'meow-memory-next'
 
 /** 出厂默认值定义已抽到 defaults.ts（host/client 共用，理由见该文件头注释）；
  *  设置页 base（预填层）=出厂默认 + patch 基线，promptLang 刻意缺席=未设置语义。 */
@@ -400,7 +409,7 @@ export function validateConfigUserLayer(value: unknown): void {
     //（每工作区 <ws>/<projectDir>/memory.db）是设计内行为，跨工作区共享目前无机制
     //（homeDir 只管日志/window-index/prompts 覆盖层，不重定向 memory.db）。
     if (/^(?:[A-Za-z]:[\\/]|\\\\|\/)/.test(v.projectDir.trim())) {
-      throw new Error('projectDir 必须是相对工作区的路径（如 .dsh-meow）——记忆库按工作区隔离是设计内行为，跨工作区共享记忆暂无支持')
+      throw new Error('projectDir 必须是相对工作区的路径（如 .meow-memory-next）——记忆库按工作区隔离是设计内行为，跨工作区共享记忆暂无支持')
     }
   }
   if (v.disabledWorkspaces !== undefined) {
@@ -429,7 +438,7 @@ function readConfigRoot(value: unknown): unknown {
 export function mergeConfigLayer(patch: unknown, user: Record<string, unknown> | undefined): unknown {
   patch = readConfigRoot(patch)
   user = readConfigRoot(user) as Record<string, unknown> | undefined
-  // user === null：YAML 里写成空段（`meow-memory:` 后面没内容）会解析成 null，而
+  // user === null：YAML 里写成空段（`meow-memory-next:` 后面没内容）会解析成 null，而
   // typeof null === 'object' 会漏过下面这行，随后 Object.entries(null) 抛 TypeError
   // 直接崩掉 applyInner（插件整块不启动）。防御式直通 patch 层。
   if (user === undefined || user === null || typeof user !== 'object') return patch
@@ -464,6 +473,8 @@ interface ResolvedConfig {
   /** undefined = 用户未配置（首次设置引导的触发信号）；运行时语言兜底 zh。 */
   promptLang: string | undefined
   dream: DreamConfig
+  /** v0.34.0 自我进化配置（dream 第 4 轮 + reflect 候选）。 */
+  evolve: { enabled: boolean; maxPerRound: number }
   delegate: { modelSpec: AgentOptionsSpec | undefined; effort: string | undefined }
   /** 记忆库自动备份（#37）：注册期消费（dream 收尾信号侧）。 */
   backup: { enabled: boolean }
@@ -476,12 +487,13 @@ interface ResolvedConfig {
 function resolveConfig(config: unknown): ResolvedConfig {
   const c = (config ?? {}) as Partial<ResolvedConfig>
   const d = (c.dream ?? {}) as Partial<DreamConfig>
+  const ev = (c.evolve ?? {}) as { enabled?: boolean; maxPerRound?: number }
   const dg = (c.delegate ?? {}) as { reflect?: boolean; model?: string; effort?: string }
   const bk = (c.backup ?? {}) as { enabled?: boolean }
   const pv = (c.privacy ?? {}) as { enabled?: boolean }
   return {
     enabled: c.enabled ?? true,
-    projectDir: c.projectDir ?? '.dsh-meow',
+    projectDir: c.projectDir ?? '.meow-memory-next',
     homeDir: typeof c.homeDir === 'string' ? c.homeDir : undefined,
     hitTopK: c.hitTopK ?? 2,
     hitStopwords: c.hitStopwords ?? [],
@@ -502,6 +514,13 @@ function resolveConfig(config: unknown): ResolvedConfig {
       checkMinutes: d.checkMinutes ?? 15,
       timeZone: d.timeZone ?? 'Asia/Shanghai',
       rulesReviewDays: d.rulesReviewDays ?? DEFAULT_RULES_REVIEW_DAYS,
+    },
+    // 手编 settings.yaml 不经 zod 校验，这里同样兜底（非有限数字/负数回默认）。
+    evolve: {
+      enabled: ev.enabled ?? true,
+      maxPerRound: typeof ev.maxPerRound === 'number' && Number.isFinite(ev.maxPerRound)
+        ? Math.max(0, Math.min(10, Math.round(ev.maxPerRound)))
+        : 2,
     },
     delegate: (() => {
       // 反思/梦境永远 steer（主窗口执行，v0.24 拍板）；modelSpec 仅供 agent/request
@@ -566,7 +585,7 @@ export function sessionEventsOf(session: { events?: readonly unknown[]; ownEvent
   return Array.isArray(evs) ? evs : []
 }
 
-/** 本 turn 是否为 dream 轮（事件流里存在 meow-memory 的 dream 指令消息）。 */
+/** 本 turn 是否为 dream 轮（事件流里存在 meow-memory-next 的 dream 指令消息）。 */
 function wasDreamTurn(events: readonly unknown[]): boolean {
   for (let i = events.length - 1; i >= 0; i--) {
     const e = events[i] as { type?: string; data?: { source?: { kind?: string; plugin?: string }; content?: Array<{ type?: string; text?: string }> } }
@@ -579,10 +598,10 @@ function wasDreamTurn(events: readonly unknown[]): boolean {
 }
 
 /**
- * 当前 turn 是否为 meow-memory 的反思/梦境轮（换模型覆盖判定，agent/request 用）。
+ * 当前 turn 是否为 meow-memory-next 的反思/梦境轮（换模型覆盖判定，agent/request 用）。
  * 判定口径与事件链的插件消息识别一致：最后一个 turn/start 之后的 user/message 帧，
  * source.kind !== 'user'（用户亲手发的消息绝不判 marker，防引用标记文本误伤）且
- * 文本含 [meow-memory-reflect] / [meow-memory-dream]。steer 指令消息在请求发出前
+ * 文本含 [meow-memory-next-reflect] / [meow-memory-next-dream]。steer 指令消息在请求发出前
  * 已落 log（agent-loop：pre-step decision → append user/message → step/buildRequest），
  * 因此请求时判定读到的数据完备；轮次结束不再 steer，下个 turn 无 marker → 自动
  * 换回主模型，无需任何状态清理。
@@ -665,7 +684,7 @@ function isContextWindowError(code: string, message: string): boolean {
     || /contextwindow|context window|egress_window_fuse|body itself exceeds|outbound body measures/i.test(message)
 }
 
-/** apply 包装：错误落盘（homedir/.dsh-meow/apply-error.log），排查 fiber 启动失败。 */
+/** apply 包装：错误落盘（homedir/.meow-memory-next/apply-error.log），排查 fiber 启动失败。 */
 export async function apply(ctx: Context, config: unknown): Promise<void> {
   try {
     return await applyInner(ctx, config)
@@ -734,7 +753,7 @@ function installSettingsSectionCompat(
     // 装配刷一条误导性 error（issue #34：功能其实全部正常），故一律不再抛。
     const proto = Object.getPrototypeOf(settings) as { describe?: unknown } | null
     if (proto !== null && typeof proto.describe === 'function') return
-    ownerCtx.logger.warn('meow-memory: settings 服务无 installSection/register（非 0.1.7+ 形态），跳过设置区注册（配置走 patch 层）')
+    ownerCtx.logger.warn('meow-memory-next: settings 服务无 installSection/register（非 0.1.7+ 形态），跳过设置区注册（配置走 patch 层）')
     return
   }
   const scope = register.call(settings, ns, schema, {
@@ -776,7 +795,7 @@ const SETTINGS_SOURCE_WAIT_MS = 250
 // 注册期消费的字段（projectDir/homeDir/enabled/delegate.modelSpec + setPromptLang 的
 // 启动调用）保持冻结：热改需要 dispose+重入，设置页按「需重载」语义对待（#26 同口径）。
 
-const LIVE_CONFIG_KEYS = ['hitTopK', 'hitStopwords', 'titleMax', 'reflect', 'reflectTurns', 'autoMigrate', 'promptLang', 'disabledWorkspaces'] as const
+const LIVE_CONFIG_KEYS = ['hitTopK', 'hitStopwords', 'titleMax', 'reflect', 'reflectTurns', 'autoMigrate', 'promptLang', 'disabledWorkspaces', 'evolve'] as const
 const LIVE_DREAM_KEYS = ['enabled', 'idleMinutes', 'suppressWindows', 'suppressLeadMinutes', 'checkMinutes', 'timeZone', 'rulesReviewDays'] as const
 
 /** 工作区是否在停用名单（归一后精确匹配）。导出供测试直调。 */
@@ -840,13 +859,13 @@ export function applyLiveConfig(resolved: ResolvedConfig, readLiveConfig: () => 
 /** 全局目录切换结果落日志（apply 与设置页 onChange 共用口径；跨盘复制带多实例提醒）。 */
 function logHomeDirSwitch(ctx: Context, sw: ReturnType<typeof switchHomeDir>): void {
   if (sw.mode === 'copy') {
-    ctx.logger.warn(`meow-memory: 全局目录已切换为 ${sw.to}（自 ${sw.from} 复制 ${sw.files} 项）。旧目录保留未删，确认无误后可手动删除；若多个 dsh 实例共享旧目录，请同步修改其他实例的设置`)
+    ctx.logger.warn(`meow-memory-next: 全局目录已切换为 ${sw.to}（自 ${sw.from} 复制 ${sw.files} 项）。旧目录保留未删，确认无误后可手动删除；若多个 dsh 实例共享旧目录，请同步修改其他实例的设置`)
   } else if (sw.migrated) {
-    ctx.logger.info(`meow-memory: 全局目录已切换为 ${sw.to}（自 ${sw.from} 移动 ${sw.files} 项）`)
+    ctx.logger.info(`meow-memory-next: 全局目录已切换为 ${sw.to}（自 ${sw.from} 移动 ${sw.files} 项）`)
   } else if (sw.changed) {
-    ctx.logger.info(`meow-memory: 全局目录切换为 ${sw.to}（目标已有内容，直接启用未覆盖）`)
+    ctx.logger.info(`meow-memory-next: 全局目录切换为 ${sw.to}（目标已有内容，直接启用未覆盖）`)
   } else if (sw.mode === 'failed') {
-    ctx.logger.warn(`meow-memory: 全局目录切换失败（${sw.error}），继续使用 ${sw.from}`)
+    ctx.logger.warn(`meow-memory-next: 全局目录切换失败（${sw.error}），继续使用 ${sw.from}`)
   }
 }
 
@@ -864,7 +883,7 @@ function hotSwitchHomeDir(ctx: Context, config: unknown, get: (() => unknown) | 
         const sw = switchHomeDir(target)
         logHomeDirSwitch(ctx, sw)
         if (sw.changed) {
-          loadWindowIndex(resolved.projectDir ?? '.dsh-meow')
+          loadWindowIndex(resolved.projectDir ?? '.meow-memory-next')
           // 信任注册表跟着全局目录走（#64）：新目录重新启用 + 播种。新 home 里没有
           // window-index.json 时播种为空——既有信任以新目录注册表为准（用户主动
           // 迁目录 = 重新建立信任面，与 window-index 同语义）。
@@ -996,7 +1015,7 @@ async function applyInner(ctx: Context, config: unknown): Promise<void> {
       } catch {
         /* configEditor 不可达：跳过 */
       }
-      // 宿主视角的三层配置 dump：SettingsForms.describe 的 meow-memory 视图
+      // 宿主视角的三层配置 dump：SettingsForms.describe 的 meow-memory-next 视图
       // （value=最终生效 / base=出厂+patch / user=设置页层）。describe 无副作用，
       // 启动即采一次 + 5 秒后再采一次（等 entry 激活）。
       try {
@@ -1014,7 +1033,7 @@ async function applyInner(ctx: Context, config: unknown): Promise<void> {
                 nsList: Array.isArray(view) ? view.map((row: any) => row?.ns) : null,
               }
               appendFileSync(diagFile, `[${new Date().toISOString()}] describe shape: ${JSON.stringify(info)}\n`)
-              const meowRow = Array.isArray(view) ? view.find((row: any) => row?.ns === 'meow-memory') : undefined
+              const meowRow = Array.isArray(view) ? view.find((row: any) => row?.ns === 'meow-memory-next') : undefined
               if (meowRow !== undefined) {
                 appendFileSync(diagFile, `[${new Date().toISOString()}] meow view: ${JSON.stringify({
                   revision: meowRow.revision,
@@ -1056,7 +1075,7 @@ async function applyInner(ctx: Context, config: unknown): Promise<void> {
       //    → describe 壳顺手注入（只进 base 不进 value：client 只从 base 读预设，
       //    value 要过 configForms 的 schema decode，未知键有 decode 失败风险）。
       // ③ scope.watch 缺席 → onChange 热切换不触发，改 homeDir 只落库不切换。
-      //    → write 壳：meow-memory 写入成功后补跑 hotSwitchHomeDir（与 0.1.6
+      //    → write 壳：meow-memory-next 写入成功后补跑 hotSwitchHomeDir（与 0.1.6
       //    onChange 同语义；get 走 describe 壳的现场合并值，天然含最新 user 层）。
       // 0.1.6（installSection 在）三条原生链路全在，一概不装。壳只动 meow 行、
       // 其他命名空间原样透传；revision/raw 指纹不碰（edit 的写入围栏还要读它）。
@@ -1106,7 +1125,7 @@ async function applyInner(ctx: Context, config: unknown): Promise<void> {
               if (result instanceof Promise) {
                 return result.then((v: unknown) => {
                   if (String(args[0]) === SETTINGS_NS) {
-                    ctx.logger.info('meow-memory: 配置已通过设置页更新（重载/重启插件后生效）')
+                    ctx.logger.info('meow-memory-next: 配置已通过设置页更新（重载/重启插件后生效）')
                     hotSwitchHomeDir(ctx, config, settingsGet)
                     // promptLang 热字段刷新（issue #26）——0.1.7 无 installSection，
                     // 这层 write 壳就是 onChange 的等位出口。
@@ -1131,7 +1150,7 @@ async function applyInner(ctx: Context, config: unknown): Promise<void> {
           markSourceReady?.() // 回填即就绪：唤醒下面的有界等待
         },
         onChange: (): void => {
-          ctx.logger.info('meow-memory: 配置已通过设置页更新（重载/重启插件后生效）')
+          ctx.logger.info('meow-memory-next: 配置已通过设置页更新（重载/重启插件后生效）')
           // homeDir 热切换（用户拍板 2026-09-24：保存后立即生效，无需重启）——
           // 全局目录消费点全是轻量读写（日志追加/小 JSON/按需读覆盖层），切模块级
           // 状态口即可，dsh 主进程不重启、插件不重载、在跑会话无感知。
@@ -1145,7 +1164,7 @@ async function applyInner(ctx: Context, config: unknown): Promise<void> {
     sourceWaitArmed = true // inject 已受理才值得等；ctx.inject 不存在时走 catch，不必等
   } catch (e) {
     // 设置服务未装配（别的 profile）不挡插件本体：config 退回 patch 层。
-    const msg = `meow-memory: 设置命名空间注册失败（标签页不可用，配置走 patch 层）：${e instanceof Error ? (e.stack ?? e.message) : String(e)}`
+    const msg = `meow-memory-next: 设置命名空间注册失败（标签页不可用，配置走 patch 层）：${e instanceof Error ? (e.stack ?? e.message) : String(e)}`
     ctx.logger.warn(msg)
     try {
       const regErrFile = join(activeHomeDir(), 'settings-register-error.log')
@@ -1229,7 +1248,7 @@ async function applyInner(ctx: Context, config: unknown): Promise<void> {
   const resolved = applyLiveConfig(resolveConfig(merged), readLiveConfig)
   resolvedView = resolved
   if (sourceWaitArmed && settingsGet === undefined) {
-    ctx.logger.warn('meow-memory: settings 服务在有界等待内未就绪——注册期字段本次启动按 patch 层默认值生效（需重载纠正）；热字段（注入/反思/dream）会在命名空间就绪后自动纠正（issue #26）')
+    ctx.logger.warn('meow-memory-next: settings 服务在有界等待内未就绪——注册期字段本次启动按 patch 层默认值生效（需重载纠正）；热字段（注入/反思/dream）会在命名空间就绪后自动纠正（issue #26）')
   }
   // ── 记忆门控（issue #38/#28）───────────────────────────────────────────────
   // 工作区停用（#28）：disabledWorkspaces 名单（cwd 归一匹配）= 硬开关，读/整理/写
@@ -1250,9 +1269,9 @@ async function applyInner(ctx: Context, config: unknown): Promise<void> {
   logHomeDirSwitch(ctx, switchHomeDir(resolveHomeDir(resolved.homeDir)))
   // 诊断（issue #26）：把「设置源是否赶上」与关键解析值落到启动日志——配置不生效类
   // 报告先看这一行：sourceReady=否 即冷启动竞态（settings 服务晚于等待上限就绪）。
-  ctx.logger.info(`meow-memory: config resolved (sourceReady=${settingsGet !== undefined}, enabled=${resolved.enabled}, dream.enabled=${resolved.dream?.enabled ?? 'default'}, promptLang=${resolved.promptLang ?? 'zh'}, projectDir=${resolved.projectDir ?? '.dsh-meow'})`)
+  ctx.logger.info(`meow-memory-next: config resolved (sourceReady=${settingsGet !== undefined}, enabled=${resolved.enabled}, dream.enabled=${resolved.dream?.enabled ?? 'default'}, promptLang=${resolved.promptLang ?? 'zh'}, projectDir=${resolved.projectDir ?? '.meow-memory-next'})`)
   if (!resolved.enabled) {
-    ctx.logger.info('meow-memory: disabled by config')
+    ctx.logger.info('meow-memory-next: disabled by config')
     return
   }
   // prompt 语言（实例常量）：setPromptLang 一次，loader/bm25 内部取用——链路零透传。
@@ -1268,20 +1287,20 @@ async function applyInner(ctx: Context, config: unknown): Promise<void> {
 
   // 工作区记忆库信任门（#64）：注册表住在全局目录（仓库作者碰不到）。先播种
   // window-index.json 里出现过的工作区（升级前本机实际打开过 = 已知可信，老用户
-  // 零摩擦），再启用门——此后新遇到的「非本机创建 .dsh-meow」一律未信任（注入/
+  // 零摩擦），再启用门——此后新遇到的「非本机创建 .meow-memory-next」一律未信任（注入/
   // 检索/整理/写入全停，判据与登记时机见 src/trust.ts），/meow-trust 恢复。建库
   // 时刻的登记在 getDb（db.ts）；loadWindowIndex 只打开已存在的库、不会误建库。
   enableWorkspaceTrust()
   const seededTrust = seedTrustedWorkspaces()
   if (seededTrust.listed > 0) {
-    ctx.logger.info(`meow-memory: workspace trust gate on (seeded ${seededTrust.trusted}/${seededTrust.listed} from window-index)`)
+    ctx.logger.info(`meow-memory-next: workspace trust gate on (seeded ${seededTrust.trusted}/${seededTrust.listed} from window-index)`)
   }
 
   // v0 会话一次性迁移（issue #13）：标记未迁移时体检全部会话并把 source.memory 搬进
-  // sections.__meta__，完成后置位 .dsh-meow/migrate-v0-state.json，此后启动直接跳过。
+  // sections.__meta__，完成后置位 .meow-memory-next/migrate-v0-state.json，此后启动直接跳过。
   // fire-and-forget：绝不阻塞 dsh 启动；单文件失败只记日志（用户拍板 2026-09-10）。
   void ensureV0SessionsMigrated(resolved.projectDir, (m) => ctx.logger.info(m)).catch((e: unknown) => {
-    ctx.logger.warn(`meow-memory: migrate-v0 failed (non-fatal): ${e instanceof Error ? e.message : String(e)}`)
+    ctx.logger.warn(`meow-memory-next: migrate-v0 failed (non-fatal): ${e instanceof Error ? e.message : String(e)}`)
   })
   perf(`window-index restored ${windowIndex.size} windows`)
 
@@ -1294,13 +1313,13 @@ async function applyInner(ctx: Context, config: unknown): Promise<void> {
   setMemoryToolGate({
     refuseRead: (ws, sid) => {
       if (workspaceDisabled(ws)) return '记忆对该工作区已停用（disabledWorkspaces 名单）：memory 工具不可用，请更换工作区或调整配置。'
-      if (isUntrustedMemoryWorkspace(ws)) return '此工作区自带未信任的外部记忆库（.dsh-meow 非本机创建，#64）：memory 工具已暂停。确认这是自己的项目，请让用户执行 /meow-trust 恢复。'
+      if (isUntrustedMemoryWorkspace(ws)) return '此工作区自带未信任的外部记忆库（.meow-memory-next 非本机创建，#64）：memory 工具已暂停。确认这是自己的项目，请让用户执行 /meow-trust 恢复。'
       if (sid === null || !existsSync(memoryDbPath(ws, resolved.projectDir))) return null
       return getDb(ws, resolved.projectDir).getMemoryScope(sid).inject ? '此窗口已停止读入记忆（记忆参与开关）：注入与检索均已关闭。' : null
     },
     refuseWrite: (ws, sid) => {
       if (workspaceDisabled(ws)) return '记忆对该工作区已停用（disabledWorkspaces 名单）：写入被拒绝。'
-      if (isUntrustedMemoryWorkspace(ws)) return '此工作区自带未信任的外部记忆库（.dsh-meow 非本机创建，#64）：写入被拒绝。确认这是自己的项目，请让用户执行 /meow-trust 恢复。'
+      if (isUntrustedMemoryWorkspace(ws)) return '此工作区自带未信任的外部记忆库（.meow-memory-next 非本机创建，#64）：写入被拒绝。确认这是自己的项目，请让用户执行 /meow-trust 恢复。'
       if (sid === null || !existsSync(memoryDbPath(ws, resolved.projectDir))) return null
       if (isPluginTurn.get(sid) === true) return null // 整理轮豁免：整理轮写入跟随整理档（#38 联动）
       return getDb(ws, resolved.projectDir).getMemoryScope(sid).write ? '此窗口已停止写入记忆（记忆参与开关）。' : null
@@ -1321,14 +1340,14 @@ async function applyInner(ctx: Context, config: unknown): Promise<void> {
       const wsB = windowIndex.get(sessionId)
       if (wsB !== undefined) {
         try {
-          if (backupMemoryDb(wsB, resolved.projectDir)) ctx.logger.info(`meow-memory: memory.db 已备份（dream 收尾触发，${shortSessionId(sessionId)}）`)
+          if (backupMemoryDb(wsB, resolved.projectDir)) ctx.logger.info(`meow-memory-next: memory.db 已备份（dream 收尾触发，${shortSessionId(sessionId)}）`)
         } catch { /* 备份失败不影响主流程 */ }
       }
     }
   }
-  const disposeDreamTool = ctx.tools.register(dreamTool(ctx, resolved.projectDir, signalDreamState, () => resolved.dream.rulesReviewDays, workspaceDisabled, isUntrustedMemoryWorkspace))
+  const disposeDreamTool = ctx.tools.register(dreamTool(ctx, resolved.projectDir, signalDreamState, () => resolved.dream.rulesReviewDays, workspaceDisabled, isUntrustedMemoryWorkspace, () => readLiveConfig().evolve))
   if (typeof disposeDreamTool === 'function') toolDisposers.push(disposeDreamTool)
-  ctx.logger.info('meow-memory: memory_remember/search/read/update + memory_dream registered')
+  ctx.logger.info('meow-memory-next: memory_remember/search/read/update + memory_dream registered')
 
   // 记忆系统手册挂进 system prompt（静态文本 → KV 缓存友好；order 130 = 工具指南区间末尾，
   // 与各 tool:* 说明（100–116）列在一起，不独占开头）。
@@ -1349,18 +1368,18 @@ async function applyInner(ctx: Context, config: unknown): Promise<void> {
       if (attempt < 20) {
         guideTimer = setTimeout(() => tryRegisterGuideSection(attempt + 1), 1000) as unknown as number
       } else {
-        ctx.logger.warn('meow-memory: systemPrompt 服务 20s 内未就绪，记忆手册未挂进 system prompt（memory_* 工具不受影响）')
+        ctx.logger.warn('meow-memory-next: systemPrompt 服务 20s 内未就绪，记忆手册未挂进 system prompt（memory_* 工具不受影响）')
       }
       return
     }
     try {
-      const dispose = svc.section({ name: 'meow-memory:guide', order: 130, text: getMemoryGuide() })
+      const dispose = svc.section({ name: 'meow-memory-next:guide', order: 130, text: getMemoryGuide() })
       guideRegistered = true
       if (typeof dispose === 'function') toolDisposers.push(dispose)
-      ctx.logger.info('meow-memory: guide section registered into system prompt')
+      ctx.logger.info('meow-memory-next: guide section registered into system prompt')
     } catch (e) {
       // 重复名冲突等注册错误：重试无意义（旧代未 dispose 时再试还是撞），记日志放弃。
-      ctx.logger.warn(`meow-memory: guide section 注册失败（记忆手册缺失，不影响其余功能）: ${e instanceof Error ? e.message : String(e)}`)
+      ctx.logger.warn(`meow-memory-next: guide section 注册失败（记忆手册缺失，不影响其余功能）: ${e instanceof Error ? e.message : String(e)}`)
       guideRegistered = true
     }
   }
@@ -1373,7 +1392,7 @@ async function applyInner(ctx: Context, config: unknown): Promise<void> {
   // dream 轮自身事件会推后窗口活跃度 → 收尾后 last_dream_time < last_event_time
   // → 窗口永远"需要 dream"，配合中断/多进程场景造成反复 dream。
   const lastWindowWrite = new Map<string, number>()
-  const isPluginTurn = new Map<string, boolean>() // sid -> 本 turn 是否为 meow-memory 插件轮
+  const isPluginTurn = new Map<string, boolean>() // sid -> 本 turn 是否为 meow-memory-next 插件轮
   const turnHadMessage = new Map<string, boolean>() // sid -> 本 turn 是否出现过任何 user/message（#36 裸轮判定：dream 任务被 claim 后未及落盘就装配崩溃的轮，全程零消息）
 
   // ── #120 整理轮步数硬上限 ──────────────────────────────────────────────────
@@ -1401,7 +1420,7 @@ async function applyInner(ctx: Context, config: unknown): Promise<void> {
     if (t === 'compaction/summary' || t === 'compaction/start') {
       if (typeof sid === 'string' && typeof cwd === 'string') {
         releaseSeen(cwd, sid, resolved.projectDir)
-        ctx.logger.info(`meow-memory: compaction signal, released seen memory for session ${shortSessionId(sid)}`)
+        ctx.logger.info(`meow-memory-next: compaction signal, released seen memory for session ${shortSessionId(sid)}`)
       }
       return
     }
@@ -1413,7 +1432,7 @@ async function applyInner(ctx: Context, config: unknown): Promise<void> {
       const err = (event.data as { error?: unknown } | undefined)?.error
       if ((err === undefined || err === null || err === '') && typeof sid === 'string' && typeof cwd === 'string') {
         markReinjectPending(cwd, sid, resolved.projectDir)
-        ctx.logger.info(`meow-memory: compaction finished, memory re-injection armed for session ${shortSessionId(sid)}`)
+        ctx.logger.info(`meow-memory-next: compaction finished, memory re-injection armed for session ${shortSessionId(sid)}`)
       }
       return
     }
@@ -1434,7 +1453,7 @@ async function applyInner(ctx: Context, config: unknown): Promise<void> {
         const src = data?.source
         // 插件自身消息识别（2026-09-05 扩大：原只认 source.kind='plugin'，漏掉两类——
         // ①steer 模式 dream/reflect 指令消息（agent.steer 的 user 帧无 source，含
-        // [meow-memory-dream]/[meow-memory-reflect]）；②delegate 打点（session.append
+        // [meow-memory-next-dream]/[meow-memory-next-reflect]）；②delegate 打点（session.append
         // ('user/message') 无 source，含【记忆整理标记】等）——实证打点会 touchWindow
         // 把 last_event_time 顶成 dream 时刻：掩盖真实活跃度，且 error 重试窗口被
         // 反复刷新永不超 24h。用户亲手发的消息（source.kind='user'）绝不判 marker，
@@ -1555,7 +1574,7 @@ async function applyInner(ctx: Context, config: unknown): Promise<void> {
       // 熔断闩：本组已硬熔断后（宿主理论上会因抛错结束 turn）若 pre-step 再次到达，
       // 继续拒绝每一步，不给退化循环重启预算的机会（重置只走 marker/turn-start）。
       if (pluginTurnCapAbort.get(capSid) === true) {
-        throw new Error(`[meow-memory] 整理轮步数硬上限触发（${PLUGIN_TURN_STEP_CAP}+${PLUGIN_TURN_STEP_CAP_GRACE} 步）——提醒收尾后仍持续调用工具，判定模型退化循环，熔断本轮 (#120)`)
+        throw new Error(`[meow-memory-next] 整理轮步数硬上限触发（${PLUGIN_TURN_STEP_CAP}+${PLUGIN_TURN_STEP_CAP_GRACE} 步）——提醒收尾后仍持续调用工具，判定模型退化循环，熔断本轮 (#120)`)
       }
       capN = (pluginTurnSteps.get(capSid) ?? 0) + 1
       pluginTurnSteps.set(capSid, capN)
@@ -1574,8 +1593,8 @@ async function applyInner(ctx: Context, config: unknown): Promise<void> {
           } catch { /* 日志失败不阻塞 */ }
           broadcast.broadcast(capSid, 'active') // 摘掉 dreaming 呼吸灯（封存/重试状态由后续 sweep 表达）
         }
-        ctx.logger.warn(`[meow-memory] 整理轮步数硬上限触发（${PLUGIN_TURN_STEP_CAP}+${PLUGIN_TURN_STEP_CAP_GRACE} 步）——提醒收尾后仍持续调用工具，判定模型退化循环，熔断本轮 (#120)`)
-        throw new Error(`[meow-memory] 整理轮步数硬上限触发（${PLUGIN_TURN_STEP_CAP}+${PLUGIN_TURN_STEP_CAP_GRACE} 步）——提醒收尾后仍持续调用工具，判定模型退化循环，熔断本轮 (#120)`)
+        ctx.logger.warn(`[meow-memory-next] 整理轮步数硬上限触发（${PLUGIN_TURN_STEP_CAP}+${PLUGIN_TURN_STEP_CAP_GRACE} 步）——提醒收尾后仍持续调用工具，判定模型退化循环，熔断本轮 (#120)`)
+        throw new Error(`[meow-memory-next] 整理轮步数硬上限触发（${PLUGIN_TURN_STEP_CAP}+${PLUGIN_TURN_STEP_CAP_GRACE} 步）——提醒收尾后仍持续调用工具，判定模型退化循环，熔断本轮 (#120)`)
       }
     }
     const decision = await next()
@@ -1591,7 +1610,7 @@ async function applyInner(ctx: Context, config: unknown): Promise<void> {
       } catch { /* 日志失败不阻塞 */ }
       if (decision?.kind === 'enter' && Array.isArray(decision.messages)) {
         const wrapUp = createUserMessage({
-          content: [{ type: 'text', text: `（meow-memory 整理轮已达 ${PLUGIN_TURN_STEP_CAP} 步上限：请立即停止调用工具，直接给出一句简短收尾文本并结束本轮。）` }],
+          content: [{ type: 'text', text: `（meow-memory-next 整理轮已达 ${PLUGIN_TURN_STEP_CAP} 步上限：请立即停止调用工具，直接给出一句简短收尾文本并结束本轮。）` }],
           source: PLUGIN_SOURCE,
         })
         return { ...decision, messages: [...decision.messages, wrapUp] } as typeof decision
@@ -1602,7 +1621,7 @@ async function applyInner(ctx: Context, config: unknown): Promise<void> {
       return (await preStepInject({ agent, signal }, decision)) as typeof decision
     } catch (e) {
       try {
-        ctx.logger.warn(`meow-memory: pre-step 注入失败（fail-open 放行原始消息）: ${e instanceof Error ? e.message : String(e)}`)
+        ctx.logger.warn(`meow-memory-next: pre-step 注入失败（fail-open 放行原始消息）: ${e instanceof Error ? e.message : String(e)}`)
       } catch { /* 日志失败不阻塞 */ }
       return decision
     }
@@ -1625,7 +1644,7 @@ async function applyInner(ctx: Context, config: unknown): Promise<void> {
     const userMsgs = decision.messages.filter((m: { source?: { kind?: string } }) => m.source?.kind === 'user')
     if (userMsgs.length === 0) return decision // 工具轮/纯插件消息：不注入
 
-    // 外部记忆库信任门（#64）：.dsh-meow 非本机创建且未信任 → 全部记忆路径暂停
+    // 外部记忆库信任门（#64）：.meow-memory-next 非本机创建且未信任 → 全部记忆路径暂停
     //（下方重注入/首轮快照/命中链都不会走到）。首个用户消息前插一次性说明（不
     // 读库、不算注入），给出 /meow-trust 恢复方式。信任是活检查：/meow-trust 后
     // 下一轮即恢复正常注入，无需重启。提示记账在全局注册表（工作区文件可预置，
@@ -1642,7 +1661,7 @@ async function applyInner(ctx: Context, config: unknown): Promise<void> {
           const notice = resolveSlotText('external-memory-notice')
           const rewritten = [...decision.messages]
           rewritten.splice(rewritten.indexOf(userMsgs[0]), 0, createMemoryNoticeMessage(notice))
-          ctx.logger.info('meow-memory: external memory library detected — paused until /meow-trust')
+          ctx.logger.info('meow-memory-next: external memory library detected — paused until /meow-trust')
           return { ...decision, messages: rewritten }
         } catch {
           /* 提示失败不阻塞：按无提示停用处理 */
@@ -1671,7 +1690,7 @@ async function applyInner(ctx: Context, config: unknown): Promise<void> {
       if (reinj !== null) {
         const rewritten = [...decision.messages]
         rewritten.splice(rewritten.indexOf(lastUser), 0, createMemorySnapshotMessage(reinj.text, { kind: 'reinjection', ids: reinj.injectedIds }))
-        ctx.logger.info(`meow-memory: post-compaction memory re-injected (${reinj.text.length} chars)`)
+        ctx.logger.info(`meow-memory-next: post-compaction memory re-injected (${reinj.text.length} chars)`)
         return { ...decision, messages: rewritten }
       }
       return decision
@@ -1697,7 +1716,7 @@ async function applyInner(ctx: Context, config: unknown): Promise<void> {
           const db = getDb(ws, resolved.projectDir)
           if (resolved.autoMigrate && existsSync(join(ws, resolved.projectDir, 'PROJECT.md'))) {
             const n = migrateLegacy(db, ws, resolved.projectDir)
-            if (n !== null) ctx.logger.info(`meow-memory: migrated legacy PROJECT.md → SQLite (${n} entries)`)
+            if (n !== null) ctx.logger.info(`meow-memory-next: migrated legacy PROJECT.md → SQLite (${n} entries)`)
           }
           const firstText = firstUser.content
             .filter((b: { type?: string; text?: string }) => b.type === 'text' && typeof b.text === 'string')
@@ -1711,7 +1730,7 @@ async function applyInner(ctx: Context, config: unknown): Promise<void> {
           if (injected) {
             const rewritten = [...decision.messages]
             rewritten.splice(rewritten.indexOf(firstUser), 0, createMemorySnapshotMessage(injected.text, { kind: 'initial', ids: injected.injectedIds }))
-            ctx.logger.info(`meow-memory: inserted memory snapshot (${injected.text.length} chars) before first user message`)
+            ctx.logger.info(`meow-memory-next: inserted memory snapshot (${injected.text.length} chars) before first user message`)
             return { ...decision, messages: rewritten }
           }
         }
@@ -1726,7 +1745,7 @@ async function applyInner(ctx: Context, config: unknown): Promise<void> {
             const notice = resolveSlotText('first-create-notice', { dbPath: join(ws, resolved.projectDir, 'memory.db'), homePath: homedir() })
             const rewritten = [...decision.messages]
             rewritten.splice(rewritten.indexOf(firstUser2), 0, createMemoryNoticeMessage(notice))
-            ctx.logger.info('meow-memory: first-create notice injected (fresh memory.db)')
+            ctx.logger.info('meow-memory-next: first-create notice injected (fresh memory.db)')
             return { ...decision, messages: rewritten }
           }
         } catch { /* 提示失败不阻塞注入链 */ }
@@ -1751,7 +1770,7 @@ async function applyInner(ctx: Context, config: unknown): Promise<void> {
           const guide = resolveSlotText('welcome-guide', { homePath: homedir() })
           const rewritten = [...decision.messages]
           rewritten.splice(rewritten.indexOf(lastUser), 0, createMemoryNoticeMessage(guide))
-          ctx.logger.info('meow-memory: first-run lang guide injected as independent notice (promptLang unset)')
+          ctx.logger.info('meow-memory-next: first-run lang guide injected as independent notice (promptLang unset)')
           return { ...decision, messages: rewritten }
         }
       }
@@ -1806,7 +1825,7 @@ async function applyInner(ctx: Context, config: unknown): Promise<void> {
       turnStoppingCore(agent, turn)
     } catch (e) {
       try {
-        ctx.logger.warn(`meow-memory: turn-stopping 处理失败（已忽略）: ${e instanceof Error ? e.message : String(e)}`)
+        ctx.logger.warn(`meow-memory-next: turn-stopping 处理失败（已忽略）: ${e instanceof Error ? e.message : String(e)}`)
       } catch { /* 日志失败不阻塞 */ }
     }
   })
@@ -1832,7 +1851,7 @@ async function applyInner(ctx: Context, config: unknown): Promise<void> {
             ...(remembered.main.reasoningEffort === undefined ? {} : { reasoningEffort: remembered.main.reasoningEffort }),
           })
           delegateRestore.delete(sidTs)
-          ctx.logger.info(`meow-memory: restore main model ${remembered.main.provider}/${remembered.main.model} at memory turn end (#110)`)
+          ctx.logger.info(`meow-memory-next: restore main model ${remembered.main.provider}/${remembered.main.model} at memory turn end (#110)`)
         }
         // cur ≠ delegate 路由 = 用户轮内改选：不还原、配对保留，pre-step 路径按 #71 放行
       } catch { /* select 不可用：pre-step 路径兜底 */ }
@@ -1869,7 +1888,18 @@ async function applyInner(ctx: Context, config: unknown): Promise<void> {
         } catch { /* 释放失败不阻塞（租约 30min 过期自愈兜底） */ }
         return
       }
-      advanceDream(agent, resolved.projectDir, signalDreamState, resolved.dream.rulesReviewDays) // dream 轮：推进下一组或收尾（含孤儿收尾）
+      advanceDream(agent, resolved.projectDir, signalDreamState, resolved.dream.rulesReviewDays, () => readLiveConfig().evolve) // dream 轮：推进下一组或收尾（含孤儿收尾）
+      // v0.34.0 收尾维护：这次调用之后租约没了 = 刚刚整理完（正常收尾或孤儿收尾）。
+      // 整理是最长的一次写入，顺手把 WAL 截回去（实测真实库 -wal 涨到 4.6MB 而主库 2.96MB），
+      // 再剪掉 dream_meta 里单条 36 万字符的旧计划残留与过老的 dream_log。
+      try {
+        if (wsTs && sidTs && getDb(wsTs, resolved.projectDir).getDreamLease(sidTs) === null) {
+          const doneDb = getDb(wsTs, resolved.projectDir)
+          doneDb.checkpoint()
+          doneDb.pruneMeta()
+          doneDb.pruneDreamLog()
+        }
+      } catch { /* 维护失败不影响对话：留着下次再剪 */ }
       return
     }
 
@@ -1896,7 +1926,7 @@ async function applyInner(ctx: Context, config: unknown): Promise<void> {
     if (!sawToolCall) return // 纯聊天轮，不反思
     if (lastToolName !== undefined && lastToolName.startsWith('memory_')) return // 已主动记忆
     if (consecutiveToolSteps(sessionEventsOf(agent.session)) < resolved.reflectTurns) return // 单任务内连续工具 step 不足
-    const message = buildReflectMessage(ws, turnText, resolved.projectDir)
+    const message = buildReflectMessage(ws, turnText, resolved.projectDir, sidTs)
     // 反思任务送主会话独立新轮（v0.24 拍板进主会话；2026-09-10 起走 followup 另起
     // 一轮——steer 延续同 turn 会把 AI 的工作汇报顶成中间步骤，见 sendMemoryTurn）。
     // 换模型由下方 agent/request waterfall 承接——本 turn 带 REFLECT_MARKER 时自动覆盖模型。
@@ -1910,9 +1940,9 @@ async function applyInner(ctx: Context, config: unknown): Promise<void> {
           reflectQueuedTurn.delete(oldest)
         }
       }
-      ctx.logger.info(`meow-memory: reflect sent as standalone turn after ${resolved.reflectTurns}+ tool turns`)
+      ctx.logger.info(`meow-memory-next: reflect sent as standalone turn after ${resolved.reflectTurns}+ tool turns`)
     } else {
-      ctx.logger.warn('meow-memory: reflect 发送失败（本轮不反思，下轮重试）')
+      ctx.logger.warn('meow-memory-next: reflect 发送失败（本轮不反思，下轮重试）')
     }
     if (Date.now() - t0 > 20) perf(`turn-stopping slow ${Date.now() - t0}ms`)
   }
@@ -1920,7 +1950,7 @@ async function applyInner(ctx: Context, config: unknown): Promise<void> {
   // 2.5) 整理任务换模型（agent/request waterfall，dsh 官方单请求模型覆盖扩展点）：
   //   配置了 delegate.model 时，本会话「反思轮/梦境轮」的请求把 provider/model 覆盖为
   //   配置值，其余请求（正常对话/工具轮）原样放行——触发前换上、轮次结束自动换回，
-  //   无状态：判定=当前 turn 的指令消息是否带 [meow-memory-reflect]/[meow-memory-dream]
+  //   无状态：判定=当前 turn 的指令消息是否带 [meow-memory-next-reflect]/[meow-memory-next-dream]
   //   文本标记（steer 指令消息在请求前已落 log，agent-loop L554 实证；与 wasDreamTurn/
   //   isPluginTurn 同口径）。
   // #71：覆盖只作用于单个请求，但宿主把「本次请求实际路由」写进 request/header，其
@@ -1940,7 +1970,7 @@ async function applyInner(ctx: Context, config: unknown): Promise<void> {
   const rememberOverride = (sid: string, main: ModelRoute, route: ModelRoute): void => {
     if (sid === 'unknown') {
       // #114 场景二：无会话 id 时配对记不了，恢复无从谈起——至少留一条可自查的日志
-      ctx.logger.info('meow-memory: delegate override skipped (session id unknown) — restore pairing not recorded (#114)')
+      ctx.logger.info('meow-memory-next: delegate override skipped (session id unknown) — restore pairing not recorded (#114)')
       return
     }
     const prev = delegateRestore.get(sid)
@@ -1978,7 +2008,7 @@ async function applyInner(ctx: Context, config: unknown): Promise<void> {
           ...(remembered.main.reasoningEffort === undefined ? {} : { reasoningEffort: remembered.main.reasoningEffort }),
         })
         delegateRestore.delete(sid)
-        ctx.logger.info(`meow-memory: restore main model ${remembered.main.provider}/${remembered.main.model} after memory-turn failure (#118)`)
+        ctx.logger.info(`meow-memory-next: restore main model ${remembered.main.provider}/${remembered.main.model} after memory-turn failure (#118)`)
         return true
       }
       return false // cur ≠ delegate 路由 = 用户轮内改选过：不还原（#71 守卫同款）
@@ -2003,7 +2033,7 @@ async function applyInner(ctx: Context, config: unknown): Promise<void> {
             ? { provider: route.provider, model: route.model, reasoningEffort: delegateEffort }
             : { provider: route.provider, model: route.model },
       )
-      ctx.logger.info(`meow-memory: memory task turn → model override at turn entry ${route.provider}/${route.model}`)
+      ctx.logger.info(`meow-memory-next: memory task turn → model override at turn entry ${route.provider}/${route.model}`)
     })
     // #110（0.2.2+ 契约）：宿主把步骤的 provider/model 在准备阶段定死，agent/request
     // waterfall 改 route 直接抛错（"use agent.model.select() before step preparation"）。
@@ -2021,7 +2051,7 @@ async function applyInner(ctx: Context, config: unknown): Promise<void> {
       if (isMemoryTaskTurn(events)) {
         const route: ModelRoute = { provider: spec.provider ?? sel?.provider, model: spec.model ?? sel?.model }
         rememberOverride(sid, mainRouteOf(sel ?? {}), route)
-        ctx.logger.info(`meow-memory: memory task turn → model override ${route.provider}/${route.model}${delegateEffort === undefined ? ' (effort stripped)' : ` (effort ${delegateEffort})`}`)
+        ctx.logger.info(`meow-memory-next: memory task turn → model override ${route.provider}/${route.model}${delegateEffort === undefined ? ' (effort stripped)' : ` (effort ${delegateEffort})`}`)
         // #98 effort 语义映射到 select：strip=缺省（0.2.2 文档：omitted effort follows
         // adapter defaults，天然=剥离）；inherit=传主模型当前 effort；显式值原样传。
         ;(agent as unknown as { model: { select: (s: ModelRoute) => void } }).model.select(
@@ -2038,7 +2068,7 @@ async function applyInner(ctx: Context, config: unknown): Promise<void> {
       delegateRestore.delete(sid)
       if (userSelectedAfterOverride(events, remembered.route)) return next()
       if (sel?.provider !== remembered.route.provider || sel?.model !== remembered.route.model) return next() // 用户换了别的模型：放行
-      ctx.logger.info(`meow-memory: restore main model ${remembered.main.provider}/${remembered.main.model} after memory task turn`)
+      ctx.logger.info(`meow-memory-next: restore main model ${remembered.main.provider}/${remembered.main.model} after memory task turn`)
       ;(agent as unknown as { model: { select: (s: ModelRoute) => void } }).model.select({
         provider: remembered.main.provider,
         model: remembered.main.model,
@@ -2060,7 +2090,7 @@ async function applyInner(ctx: Context, config: unknown): Promise<void> {
         // 记错会把 delegate 存成主模型（真机日志一次反思有 2 个 header）。
         const route: ModelRoute = { provider: spec.provider ?? config.provider, model: spec.model ?? config.model }
         rememberOverride(sid, mainRouteOf(config), route)
-        ctx.logger.info(`meow-memory: memory task turn → model override ${spec.provider ?? '(inherit)'}/${spec.model ?? ''}${resolved.delegate.effort === undefined ? ' (effort stripped)' : ` (effort ${resolved.delegate.effort})`}`)
+        ctx.logger.info(`meow-memory-next: memory task turn → model override ${spec.provider ?? '(inherit)'}/${spec.model ?? ''}${resolved.delegate.effort === undefined ? ' (effort stripped)' : ` (effort ${resolved.delegate.effort})`}`)
         // #98：effort 随覆盖一并处理（ ReasoningEffortId 是模型声明的不透明值，无法
         // 在覆盖点探测目标模型支持什么——默认剥离，显式配置才下发）。
         const { reasoningEffort: _mainEffort, ...rest } = config
@@ -2076,25 +2106,25 @@ async function applyInner(ctx: Context, config: unknown): Promise<void> {
       delegateRestore.delete(sid)
       if (userSelectedAfterOverride(events, remembered.route)) return config
       if (config.provider !== remembered.route.provider || config.model !== remembered.route.model) return config // 用户换了别的模型：放行
-      ctx.logger.info(`meow-memory: restore main model ${remembered.main.provider}/${remembered.main.model} after memory task turn`)
+      ctx.logger.info(`meow-memory-next: restore main model ${remembered.main.provider}/${remembered.main.model} after memory task turn`)
       const { reasoningEffort: _inherited, ...rest } = config
       return { ...rest, provider: remembered.main.provider, model: remembered.main.model, ...(remembered.main.reasoningEffort === undefined ? {} : { reasoningEffort: remembered.main.reasoningEffort }) }
     })
-    ctx.logger.info(`meow-memory: model override armed for reflect/dream turns (${spec.provider ?? '(inherit)'}/${spec.model ?? ''}, effort ${resolved.delegate.effort ?? 'stripped'} — #98: target model with undeclared reasoning efforts fails UNSUPPORTED_REASONING_EFFORT unless stripped; set delegate.effort to override)`)
+    ctx.logger.info(`meow-memory-next: model override armed for reflect/dream turns (${spec.provider ?? '(inherit)'}/${spec.model ?? ''}, effort ${resolved.delegate.effort ?? 'stripped'} — #98: target model with undeclared reasoning efforts fails UNSUPPORTED_REASONING_EFFORT unless stripped; set delegate.effort to override)`)
   }
 
   // 3) 空闲整理（按窗口；windowIndex 记录 sessionId → workspace）。
   // dream 扫描的门控回调：停用名单 ∨ 未信任（#64）都不进 sweep（静默跳过，同
   // disabledWorkspaces 待遇；用户可见的拦截文案在工具/命令层各自给出）。
   const dreamSweepBlocked = (ws: string): boolean => workspaceDisabled(ws) || isUntrustedMemoryWorkspace(ws)
-  const stopDream = scheduleDream(ctx, resolved.dream, resolved.projectDir, windowIndex, signalDreamState, dreamSweepBlocked)
+  const stopDream = scheduleDream(ctx, resolved.dream, resolved.projectDir, windowIndex, signalDreamState, dreamSweepBlocked, () => readLiveConfig().evolve)
   ctx.logger.info(
-    `meow-memory: dream scheduled (idle ${resolved.dream.idleMinutes}m, suppress ${resolved.dream.suppressWindows.map((w) => `${w.start}-${w.end}`).join(' ')} lead ${resolved.dream.suppressLeadMinutes}m, every ${resolved.dream.checkMinutes}m, tz ${resolved.dream.timeZone}, rules review ${resolved.dream.rulesReviewDays}d)`,
+    `meow-memory-next: dream scheduled (idle ${resolved.dream.idleMinutes}m, suppress ${resolved.dream.suppressWindows.map((w) => `${w.start}-${w.end}`).join(' ')} lead ${resolved.dream.suppressLeadMinutes}m, every ${resolved.dream.checkMinutes}m, tz ${resolved.dream.timeZone}, rules review ${resolved.dream.rulesReviewDays}d)`,
   )
 
   // 4) 会话列表"已 dream"图标数据面（仿 meow-eyes describe 路由，webServer 可选服务）：
-  //    - GET /meow-memory/dreamed-sessions：全量快照（client 挂载/重连时拉一次）；
-  //    - GET /meow-memory/dream-events：SSE 长连接，dream 完成/新活动时推送增量信号（事件驱动，无轮询）。
+  //    - GET /meow-memory-next/dreamed-sessions：全量快照（client 挂载/重连时拉一次）；
+  //    - GET /meow-memory-next/dream-events：SSE 长连接，dream 完成/新活动时推送增量信号（事件驱动，无轮询）。
   // webServer 服务可能晚于本插件就绪（fiber 并发启动竞态——实测 3080 重启后 apply 时
   // webServer 未注册 → 路由缺失、SPA fallback 接管；热重载时代服务早已就绪无此问题）。
   // 修复：立即尝试；未就绪则每 1s 重试（最多 20 次）；dispose 时清理定时器。
@@ -2115,19 +2145,19 @@ async function applyInner(ctx: Context, config: unknown): Promise<void> {
       const gated = <R,>(handler: (req: unknown, res: R) => void): ((req: unknown, res: R) => void) =>
         authGateLazy<R>(ctx, handler, {
           onDegraded: () => {
-            ctx.logger.warn('meow-memory: connection 服务不可用，/meow-memory/* 路由降级为环回 fence（#78：无 cookie 认证，跨站读写仍全挡）')
+            ctx.logger.warn('meow-memory-next: connection 服务不可用，/meow-memory-next/* 路由降级为环回 fence（#78：无 cookie 认证，跨站读写仍全挡）')
           },
         })
       const registerOne = (route: { kind: 'exact'; path: string; handler: (req: unknown, res: unknown) => void }): void => {
         try {
           routeDisposers.push(ctx.effect(() => ws.register(route)))
         } catch (e) {
-          ctx.logger.warn(`meow-memory: route ${route.path} 注册失败: ${e instanceof Error ? e.message : String(e)}`)
+          ctx.logger.warn(`meow-memory-next: route ${route.path} 注册失败: ${e instanceof Error ? e.message : String(e)}`)
         }
       }
       registerOne({
         kind: 'exact',
-        path: '/meow-memory/dreamed-sessions',
+        path: '/meow-memory-next/dreamed-sessions',
         handler: gated((_req, res) => {
           void (async () => {
             try {
@@ -2145,19 +2175,19 @@ async function applyInner(ctx: Context, config: unknown): Promise<void> {
       })
       registerOne({
         kind: 'exact',
-        path: '/meow-memory/dream-events',
+        path: '/meow-memory-next/dream-events',
         handler: gated((req, res) => broadcast.handle(req as never, res as never)),
       })
       // 记忆参与门控（v0.16.0 跳过 dream → v0.30.0 三档门控，issue #38 的数据面）：
-      //    - GET  /meow-memory/skip-dreams → { sessionIds, scopes }（全部已知工作区
+      //    - GET  /meow-memory-next/skip-dreams → { sessionIds, scopes }（全部已知工作区
       //      合并；scopes = 每窗口三档明细，sessionIds 保留旧客户端的 dream 档子集）；
-      //    - POST /meow-memory/skip-dreams { sessionId, field, value }（三档）或
+      //    - POST /meow-memory-next/skip-dreams { sessionId, field, value }（三档）或
       //      { sessionId, skip }（旧形态 = dream 档），写库后经既有事件通道推
       //      skip/unskip（dream 档，图标旧通道兼容）+ scope 明细（面板/新客户端）；
       //      同实例多标签页即时同步，跨实例靠重连对账补齐——与 dream 图标同一限制）。
       registerOne({
         kind: 'exact',
-        path: '/meow-memory/skip-dreams',
+        path: '/meow-memory-next/skip-dreams',
         handler: gated((req, res) => {
           void (async () => {
             try {
@@ -2181,7 +2211,7 @@ async function applyInner(ctx: Context, config: unknown): Promise<void> {
                 getDb(ws, resolved.projectDir).setMemoryScopeField(sessionId, field, value)
                 if (field === 'dream') broadcast.broadcast(sessionId, value ? 'skip' : 'unskip') // dream 图标旧通道
                 broadcast.broadcastScope(sessionId, field, value) // 面板/新客户端通道
-                ctx.logger.info(`meow-memory: memory scope ${field}=${value ? 'on' : 'off'} for ${shortSessionId(sessionId)}`)
+                ctx.logger.info(`meow-memory-next: memory scope ${field}=${value ? 'on' : 'off'} for ${shortSessionId(sessionId)}`)
                 return writeJson(res, 200, { ok: true, field, value })
               }
               const workspaces = new Set<string>()
@@ -2208,13 +2238,13 @@ async function applyInner(ctx: Context, config: unknown): Promise<void> {
           })()
         }),
       })
-      ctx.logger.info('meow-memory: dreamed-sessions snapshot + dream-events SSE + skip-dreams routes registered (behind auth gate)')
+      ctx.logger.info('meow-memory-next: dreamed-sessions snapshot + dream-events SSE + skip-dreams routes registered (behind auth gate)')
       return
     }
     if (attempt < 20) {
       routeTimer = setTimeout(() => tryRegisterDreamRoutes(attempt + 1), 1000) as unknown as number
     } else {
-      ctx.logger.warn('meow-memory: webServer 服务 20s 内未就绪，会话列表 dream 图标数据路由未注册')
+      ctx.logger.warn('meow-memory-next: webServer 服务 20s 内未就绪，会话列表 dream 图标数据路由未注册')
     }
   }
   tryRegisterDreamRoutes(0)
@@ -2232,25 +2262,26 @@ async function applyInner(ctx: Context, config: unknown): Promise<void> {
       | undefined
     if (commands !== undefined && typeof commands.register === 'function') {
       try {
-        commandDisposers.push(ctx.effect(() => commands.register(dreamCommandDefinition(ctx, resolved.projectDir, signalDreamState, () => resolved.dream.rulesReviewDays, workspaceDisabled, isUntrustedMemoryWorkspace))))
-        ctx.logger.info('meow-memory: /dream user command registered')
+        const register = commands.register.bind(commands) // 收窄在闭包里会丢，先绑出来
+        commandDisposers.push(ctx.effect(() => register(dreamCommandDefinition(ctx, resolved.projectDir, signalDreamState, () => resolved.dream.rulesReviewDays, workspaceDisabled, isUntrustedMemoryWorkspace, () => readLiveConfig().evolve))))
+        ctx.logger.info('meow-memory-next: /dream user command registered')
       } catch (e) {
-        ctx.logger.warn(`meow-memory: /dream 命令注册失败: ${e instanceof Error ? e.message : String(e)}`)
+        ctx.logger.warn(`meow-memory-next: /dream 命令注册失败: ${e instanceof Error ? e.message : String(e)}`)
       }
       // /meow-trust（#64）：信任当前工作区自带的记忆库。与 /dream 同平面同注册
       // 契约（commands 可选服务 + ctx.effect 清理）；定义在 trust.ts（无 ctx 依赖）。
       try {
         commandDisposers.push(ctx.effect(() => commands.register(trustCommandDefinition())))
-        ctx.logger.info('meow-memory: /meow-trust user command registered')
+        ctx.logger.info('meow-memory-next: /meow-trust user command registered')
       } catch (e) {
-        ctx.logger.warn(`meow-memory: /meow-trust 命令注册失败: ${e instanceof Error ? e.message : String(e)}`)
+        ctx.logger.warn(`meow-memory-next: /meow-trust 命令注册失败: ${e instanceof Error ? e.message : String(e)}`)
       }
       return
     }
     if (attempt < 20) {
       commandTimer = setTimeout(() => tryRegisterDreamCommand(attempt + 1), 1000) as unknown as number
     } else {
-      ctx.logger.warn('meow-memory: commands 服务 20s 内未就绪，/dream 用户命令未注册（memory_dream 工具不受影响）')
+      ctx.logger.warn('meow-memory-next: commands 服务 20s 内未就绪，/dream 用户命令未注册（memory_dream 工具不受影响）')
     }
   }
   tryRegisterDreamCommand(0)
@@ -2374,7 +2405,7 @@ const windowIndex = new Map<string, string>()
  *  的 windows 表（DB 持久化，含 reload 前全部窗口）补全——旧窗口（reload 后无新
  *  事件、文件里没有）也能恢复，不会从 dream 检查中失联。indexFile 缺省动态取当前
  *  全局目录——热切换目录后重调本函数即可把新目录的账本 merge 进内存。 */
-export function loadWindowIndex(dir = '.dsh-meow', indexFile = join(activeHomeDir(), 'window-index.json')): void {
+export function loadWindowIndex(dir = '.meow-memory-next', indexFile = join(activeHomeDir(), 'window-index.json')): void {
   const workspaces = new Set<string>()
   try {
     const merged = JSON.parse(readFileSync(indexFile, 'utf8')) as Record<string, unknown>

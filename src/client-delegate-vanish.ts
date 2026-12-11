@@ -1,5 +1,5 @@
 /**
- * meow-memory — header 子代理列表隐身（client 端，vanish 链路）。
+ * meow-memory-next — header 子代理列表隐身（client 端，vanish 链路）。
  *
  * 目标（猫猫 2026-09-03 拍板）：delegate 反思/梦境 fork 子代理**全程**不出现在
  * header 的子代理列表（SubagentHeaderLineage）里——行与 "N subagents" 数字
@@ -16,12 +16,12 @@
  * - descriptor 无"隐藏"字段、list API 无过滤参数、宿主无删除会话 API。
  *
  * 机制（纯 client，官方 UI 零侵入、fail-open）：
- * - 数据：meow-memory 注册自己的零渲染 seat（header.actions 是叠加 list 槽；
+ * - 数据：meow-memory-next 注册自己的零渲染 seat（header.actions 是叠加 list 槽；
  *   lineage single 槽被官方 SubagentHeaderLineage 独占，不能同槽共存），经
  *   standardProps 注入的 useSessions 只读订阅 current/byId/subagentsByParent，
  *   复刻官方 count 公式做出 trigger 决策；
- * - 识别：label 前缀 'meow-memory'（delegate 写死的插件命名空间 label：
- *   'meow-memory reflect' / 'meow-memory dream N/M'）——用户手动子代理的
+ * - 识别：label 前缀 'meow-memory-next'（delegate 写死的插件命名空间 label：
+ *   'meow-memory-next reflect' / 'meow-memory-next dream N/M'）——用户手动子代理的
  *   label 是任务描述，不可能撞上；匹配不上的条目一概不碰；
  * - DOM：行 = role="treeitem" 且 aria-label 匹配 → display:none（幂等，失配
  *   恢复）；trigger = 从哨兵元素定位 lineage root 内 [class*="_trigger"]
@@ -34,11 +34,11 @@
  */
 
 /** delegate 子代理 label 的命名空间前缀（delegate.ts 写死，勿改两边之一）。
- *  带尾随空格：'meow-memory reflect' / 'meow-memory dream N/M' 两形态均含；
- *  'meow-memoryx' 这类近似串不命中。 */
-export const DELEGATE_LABEL_PREFIX = 'meow-memory '
+ *  带尾随空格：'meow-memory-next reflect' / 'meow-memory-next dream N/M' 两形态均含；
+ *  'meow-memory-nextx' 这类近似串不命中。 */
+export const DELEGATE_LABEL_PREFIX = 'meow-memory-next '
 
-/** 判定一个 catalog 条目/行 aria-label 是否属于 meow-memory delegate。 */
+/** 判定一个 catalog 条目/行 aria-label 是否属于 meow-memory-next delegate。 */
 export function isMeowDelegateLabel(label: unknown): boolean {
   return typeof label === 'string' && label.startsWith(DELEGATE_LABEL_PREFIX)
 }
@@ -194,7 +194,7 @@ export function applyVanishDom(decision: VanishDecision, sentinel: Element | nul
     vanishRows()
     if (decision.known) applyTriggerVisibility(locateLineageRoot(sentinel), decision.hideTrigger)
   } catch (e) {
-    console.warn('[meow-memory] vanish DOM 应用失败（fail-open，保持官方显示）：', e)
+    console.warn('[meow-memory-next] vanish DOM 应用失败（fail-open，保持官方显示）：', e)
   }
 }
 

@@ -1,17 +1,17 @@
 /**
- * meow-memory v2 — 工具面：memory_remember / memory_search / memory_read / memory_update。
+ * meow-memory-next v2 — 工具面：memory_remember / memory_search / memory_read / memory_update。
  *
  * 写规则（进 description 给模型看）：
  * - fact/lesson 一句话直陈 ≤60 字（短是关键词命中注入的前提）；
  * - 用户介绍项目设计思路/框架/决策理由的原话必须保留措辞，不转述（project/lesson）；
- * - project 必填项目名（femo / meow-memory / meow-eyes / dsh …）；
+ * - project 必填项目名（femo / meow-memory-next / meow-eyes / dsh …）；
  * - topic 必填标题（对象+动作，禁宽泛名）+ 建议目标句。
  */
 
 import type { ToolDefinition, ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { appendFileSync } from 'node:fs'
 import { isAbsolute, join, resolve } from 'node:path'
-import { findSimilar, search, tokenize, type RankedHit } from './bm25.js'
+import { DEFAULT_GATE, applyGate, findSimilar, search, tokenize, type RankedHit } from './bm25.js'
 import { getDb, getDreamWorkspace, globalProjectMarker, isGlobalProject, projectCovers, projectLabel, projectList, relativeTime, type Level, LEVELS, type MemoryPatch, type MemoryRow, type ProjectSubcategory, PROJECT_SUBCATEGORIES } from './db.js'
 import { fillTemplate, keyedValue } from './prompt-loader.js'
 import { activeHomeDir, homeDirPresets, resolveHomeDir, switchHomeDir } from './home-dir.js'
@@ -213,7 +213,7 @@ let editDiagLogged = false
 //   场景-动作-会话短id-turn(n)        —— 随手记：写入在第 n 轮，出处=第 n 轮本身
 //   场景-动作-会话短id-turnRange(a,b) —— 反思/整理：写入在第 b 轮，素材=第 a..b-1 轮
 //   （b=处理轮本身，含头不含尾；a=上次同类标记所在轮+1，无标记=1）
-// 场景由当前轮内的插件标记消息判定（[meow-memory-reflect] / [meow-memory-dream]；
+// 场景由当前轮内的插件标记消息判定（[meow-memory-next-reflect] / [meow-memory-next-dream]；
 // steer 指令帧无 source 字段，按标记文本匹配）。都不匹配=jot。事件流经
 // sessionEventsForEdit 兼容读取（ownEvents() 优先，宿主差异见函数注释）。会话短 id=剥 "session-" 前缀取前 8 位（dream 日志
 // shortSessionId 同款惯例；uuid 首段纯十六进制，不会吃进分隔符）。每个事件自带头部
@@ -278,7 +278,7 @@ function editContextOf(exec: ToolRunContext, workspace: string, dir: string): { 
         ownEvents: typeof session?.ownEvents,
         events: typeof session?.events,
       }
-      const line = `[meow-memory] editHistory 停止记录：会话事件流不可读（每进程一次性诊断）probe=${JSON.stringify(probe)}`
+      const line = `[meow-memory-next] editHistory 停止记录：会话事件流不可读（每进程一次性诊断）probe=${JSON.stringify(probe)}`
       console.warn(line)
       try {
         if (workspace) appendFileSync(join(workspace, dir, 'edit-diag.log'), `[${new Date().toISOString()}] ${line}\n`)
@@ -361,6 +361,26 @@ function rememberTool(dir: string, privacy: boolean): ToolDefinition {
           ],
           description: T('memory_remember.param.keywords'),
         },
+        // ── v0.34.0 主观层与反向索引（都不是必填：写不出就不写，别为了填而编）──
+        stance: {
+          type: 'string',
+          description: '你对这条记忆的理解/判断/立场，一句话。写「我怎么看这件事」而不是复述事实；没有明确判断就留空。',
+        },
+        affect: {
+          type: 'string',
+          description: '这条记忆带的情绪，格式 标签:强度1-5，如 worry:3 / joy:2 / 烦:4。只写真实有的情绪，不要给每条都配情绪。',
+        },
+        triggers: {
+          anyOf: [
+            { type: 'array', items: { type: 'string' } },
+            { type: 'string' },
+          ],
+          description: '3-5 条「什么样的提问该命中我」的反向问句，用提问者会说的话写（如「记忆插件怎么改检索」「翻出不相干怎么办」）。它直接决定以后能不能被搜到。',
+        },
+        domain: {
+          type: 'string',
+          description: '受控领域标签，前缀:主题，如 dsh:插件 / 游戏:拉格朗日 / 文档:签名 / QQ:桥接。用于先分域再打分，避免同词异义。',
+        },
       },
     },
     output: {
@@ -390,7 +410,7 @@ function rememberTool(dir: string, privacy: boolean): ToolDefinition {
     },
     async execute(args: unknown, exec: ToolRunContext) {
       refuseOrThrow('write', exec)
-      const parsed = args as { content?: unknown; level?: unknown; project?: unknown; subcategory?: unknown; goal?: unknown; importance?: unknown; corrected?: unknown; keywords?: unknown }
+      const parsed = args as { content?: unknown; level?: unknown; project?: unknown; subcategory?: unknown; goal?: unknown; importance?: unknown; corrected?: unknown; keywords?: unknown; stance?: unknown; affect?: unknown; triggers?: unknown; domain?: unknown }
       const content = typeof parsed.content === 'string' ? parsed.content.trim() : ''
       // 四必填：缺失逐个报错并引导重填（用户拍板 2026-08-19）。
       if (content.length === 0) throw new Error(L('remember.error.content'))
@@ -427,6 +447,14 @@ function rememberTool(dir: string, privacy: boolean): ToolDefinition {
           : null
       const goal = typeof parsed.goal === 'string' && parsed.goal.trim() ? parsed.goal.trim() : null
       const corrected = coerceBoolean(parsed.corrected) ? 1 : 0
+      // v0.34.0 主观层：stance/affect 原样保留（不规范化——它们是给人读的，不是检索键）；
+      // triggers 走 keywords 同款宽松归一（模型爱写逗号串）；domain 只接受「前缀:主题」形态，
+      // 不合法就当没传，避免把自由文本塞进受控标签。
+      const stance = typeof parsed.stance === 'string' && parsed.stance.trim() ? parsed.stance.trim() : null
+      const affect = typeof parsed.affect === 'string' && parsed.affect.trim() ? parsed.affect.trim() : null
+      const triggers = normalizeKeywords(parsed.triggers)
+      const domainRaw = typeof parsed.domain === 'string' ? parsed.domain.trim() : ''
+      const domain = /^[\p{L}\p{N}_-]+:.+$/u.test(domainRaw) ? domainRaw : null
 
       const workspace = workspaceOf(exec)
       if (!workspace) throw new Error('memory_remember: 无法确定工作区（会话无 cwd）——记忆工具需在有工作区 cwd 的会话内调用，外部/无会话调用链不受支持（#94）')
@@ -457,6 +485,12 @@ function rememberTool(dir: string, privacy: boolean): ToolDefinition {
         if (goal && level === 'topic') patch.goal = goal
         if (level === 'lesson' && corrected) patch.corrected = 1
         patch.keywords = keywords // 显式关键词才覆盖合并目标（能走到这里说明关键词非空）
+        // v0.34.0：合并时新字段「有才覆盖」——老条目没写过 stance，不该被一次合并清空；
+        // 反过来新内容带来了新的理解，就该覆盖旧理解（这是"更新"，不是"追加"）。
+        if (stance !== null) patch.stance = stance
+        if (affect !== null) patch.affect = affect
+        if (triggers.length > 0) patch.triggers = triggers
+        if (domain !== null) patch.domain = domain
         // editHistory（建议三）：合并=内容被本会话本轮的话改写，出处事件追加进历史
         if (editCtx) patch.editHistory = appendEditEvent(merged.editHistory_infoFrom, editEventOf(editCtx, 'remember'))
         db.update(level, merged.id, patch)
@@ -484,6 +518,10 @@ function rememberTool(dir: string, privacy: boolean): ToolDefinition {
         corrected,
         keywords,
         source_session,
+        stance,
+        affect,
+        triggers,
+        domain,
         // editHistory（建议三）：出生事件（拿不到坐标则整列 null）
         ...(editCtx ? { editHistory_infoFrom: editEventOf(editCtx, 'remember') } : {}),
       })
@@ -532,6 +570,8 @@ function searchTool(dir: string): ToolDefinition {
         required: ['note', 'hits'],
         properties: {
           note: { type: 'string', description: T('memory_search.out.note') },
+          // v0.34.0：被相关性门槛裁掉的条数（0=全部命中都够格）。让"没搜到"和"被裁了"可区分。
+          dropped: { type: 'number', description: '被相关性门槛裁掉的条数' },
           hits: {
             type: 'array',
             items: {
@@ -629,6 +669,20 @@ function searchTool(dir: string): ToolDefinition {
       // 查询参数过滤（project/status/days）；不再预排除已见/本 session 建立的记忆。
       const filtered = filterSearchable(rows, { project, status, days })
       const byId = new Map(filtered.map((r) => [r.id, r]))
+      // v0.34.0：triggers 落库是 JSON 数组字符串；老库可能是逗号串或空——
+      // 三种都要能吃，解析失败不许让整次检索挂掉（宁可少一路召回，不能工具报错）。
+      const parseTriggers = (raw: unknown): string[] => {
+        if (typeof raw !== 'string' || raw.trim() === '') return []
+        if (raw.trimStart().startsWith('[')) {
+          try {
+            const v = JSON.parse(raw)
+            return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []
+          } catch {
+            return []
+          }
+        }
+        return raw.split(',').map((s) => s.trim()).filter((s) => s.length > 0)
+      }
       const docs = filtered.map((r) => ({
         id: r.id,
         level: r.level,
@@ -639,11 +693,25 @@ function searchTool(dir: string): ToolDefinition {
         created_at: r.created_at,
         updated_at: r.updated_at,
         last_accessed_at: r.last_accessed_at, // #91：衰减按最后使用时间
+        // ── v0.34.0 检索去噪三件套 ──
+        stance: r.stance ?? null,
+        triggers: parseTriggers(r.triggers),
+        domain: r.domain ?? null,
+        // 缓存键带 updated_at：条目一改键就变，旧分词自然失效，不用手动清缓存。
+        cacheKey: `${r.id}|${r.updated_at}`,
       }))
       // 全量排名（分高到低）后分段选取（用户拍板 2026-08-19）：
       //   前 5 条无脑取（不排除任何记忆，含已见/本 session 建立的）；
       //   第 6 名起逐个往下，绕开已见（injected+searched）的记忆补足，保证新信息。
-      const ranked = search(query, docs, { k: docs.length, explain })
+      // v0.34.0：先全量打分，再统一过相关性门槛——门槛必须看到榜首分才能定（相对门槛），
+      // 所以不能塞进 search 的 k 里让它提前截断。
+      const allRanked = search(query, docs, { k: docs.length, explain })
+      const gated = applyGate(allRanked, DEFAULT_GATE)
+      // 同分时必须定序：BM25 只保证按分排，同分时的先后取决于 docs 传进来的顺序（DB 按
+      // 更新时间倒序给），会让「前 5 条」每轮锚到不同条目。这里显式定成「分高优先、
+      // 同分旧者优先」，与 0.33.x 的稳定表现一致。
+      const ranked = [...gated.kept].sort((a, b) => (b.score - a.score) || ((a.updated_at ?? 0) - (b.updated_at ?? 0)))
+      const dropped = gated.dropped
       const blindCount = Math.min(5, k)
       const blind = ranked.slice(0, blindCount)
       const fresh: RankedHit[] = []
@@ -655,17 +723,22 @@ function searchTool(dir: string): ToolDefinition {
       const hits = [...blind, ...fresh]
       for (const h of hits) db.bumpHit(h.level as Level, h.id)
       markSearched(workspace, sessionId ?? 'unknown', hits.map((h) => h.id), dir)
-      // 按记忆时间戳（updated_at）重排：旧→新；null 视为最旧（从未封存/更新）。
-      const reordered = [...hits].sort((a, b) => (a.updated_at ?? 0) - (b.updated_at ?? 0))
+      // v0.34.0：改为按相关度降序（原来整表按 updated_at 升序重排，实测出现过
+      // "最相关的 27.28 分排在最后一条"）。同分时按时间旧→新兜底，保持可复现。
+      const reordered = [...hits].sort((a, b) => (b.score - a.score) || ((a.updated_at ?? 0) - (b.updated_at ?? 0)))
       const BASE_NOTE = '如果冲突，以最新的为准。时间戳较旧的条目可作为事情发展过程的参考。如果你确实需要更多细节，可以直接去聊天记录里搜索相关关键词。'
       // 零命中 + 未显式传 level（#79 顺带）：默认范围不含 soul/user（它们每会话首轮
       // 全量注入、不参与关键词检索）——现场极易误判成"库是空的"，补一句排查指引。
       const explicitLevels = typeof parsed.level === 'string' && parsed.level.trim().length > 0
+      const trimNote = dropped > 0
+        ? `已按相关性裁掉 ${String(dropped)} 条低分命中（它们只是字面沾边，不是这个问题的答案）。`
+        : ''
       const note = hits.length === 0 && !explicitLevels
         ? `${BASE_NOTE}本次零命中：默认检索范围是 fact/lesson/topic/rules，soul 与 user 层不参与关键词检索（要查它们请显式传 level，如 {"level":"soul,user"}）；若记忆库刚启用，也可能确实还没有可检索的记忆。`
-        : BASE_NOTE
+        : trimNote ? `${trimNote}${BASE_NOTE}` : BASE_NOTE
       return {
         note,
+        dropped,
         hits: reordered.map((h) => {
           const row = byId.get(h.id)
           return {
@@ -933,6 +1006,17 @@ function updateTool(dir: string, privacy: boolean): ToolDefinition {
           ],
           description: T('memory_update.param.keywords'),
         },
+        // ── v0.34.0 主观层与反向索引（更新语义：显式传空串/空数组 = 清掉该字段）──
+        stance: { type: 'string', description: '改写你对这条记忆的理解/判断/立场；传空串表示撤销（这条理解不成立了）。' },
+        affect: { type: 'string', description: '改写情绪，格式 标签:强度1-5；传空串表示不再带情绪。' },
+        triggers: {
+          anyOf: [
+            { type: 'array', items: { type: 'string' } },
+            { type: 'string' },
+          ],
+          description: '重写 3-5 条「什么样的提问该命中我」的反向问句；传空数组表示清空。',
+        },
+        domain: { type: 'string', description: '改写受控领域标签（前缀:主题）；传空串表示撤销。' },
       },
     },
     output: {
@@ -944,16 +1028,20 @@ function updateTool(dir: string, privacy: boolean): ToolDefinition {
           ok: { type: 'boolean' },
           id: { type: 'string' },
           level: { type: 'string' },
+          // v0.34.0：失败原因（原来五种失败全渲染成「未找到该记忆」，必须能区分）
+          reason: { type: 'string', description: '失败原因（ok=false 时给出）' },
         },
       },
       render: (_args, value) => {
-        const v = value as { ok?: boolean; level?: unknown; id?: unknown }
-        return [{ type: 'text' as const, text: v.ok ? `✅ 已更新（${String(v.level ?? '')} ${String(v.id ?? '')}）。` : '更新失败：未找到该记忆。' }]
+        const v = value as { ok?: boolean; level?: unknown; id?: unknown; reason?: unknown }
+        const done = `✅ 已更新（${String(v.level ?? '')} ${String(v.id ?? '')}）。`
+        const fail = `更新失败：${typeof v.reason === 'string' && v.reason ? v.reason : '未找到该记忆。'}`
+        return [{ type: 'text' as const, text: v.ok ? done : fail }]
       },
     },
     async execute(args: unknown, exec: ToolRunContext) {
       refuseOrThrow('write', exec)
-      const parsed = args as { id?: unknown; content?: unknown; status?: unknown; importance?: unknown; goal?: unknown; project?: unknown; keywords?: unknown }
+      const parsed = args as { id?: unknown; content?: unknown; status?: unknown; importance?: unknown; goal?: unknown; project?: unknown; keywords?: unknown; stance?: unknown; affect?: unknown; triggers?: unknown; domain?: unknown }
       const id = typeof parsed.id === 'string' ? parsed.id.trim() : ''
       if (!id) throw new Error('memory_update: id 不能为空')
       const workspace = workspaceOf(exec)
@@ -972,7 +1060,11 @@ function updateTool(dir: string, privacy: boolean): ToolDefinition {
       const found = matches[0]
       if (!found) return { ok: false, id, level: '' }
       const patch: MemoryPatch = {}
+      // v0.34.0：把「传了但被判无效」的字段记下来——否则一次全被丢弃的调用会返回
+      // ok:true 零变更（老版本就是这么骗人的：{"ok":false} 与真正成功都说不清）。
+      const rejected: string[] = []
       if (typeof parsed.content === 'string' && parsed.content.trim()) patch.content = parsed.content.trim()
+      else if (parsed.content !== undefined) rejected.push('content 是空的')
       if (typeof parsed.status === 'string' && ['active', 'archived', 'stale'].includes(parsed.status)) patch.status = parsed.status as MemoryPatch['status']
       const importanceRaw = coerceNumber(parsed.importance)
       if (importanceRaw !== undefined) patch.importance = Math.round(importanceRaw)
@@ -988,6 +1080,18 @@ function updateTool(dir: string, privacy: boolean): ToolDefinition {
         // 字符串形态经通道兜底归一后同样接受（issue #24）。
         const kw = normalizeKeywords(parsed.keywords)
         if (kw.length > 0) patch.keywords = kw
+        else if (parsed.keywords !== undefined) rejected.push('keywords 是空的（防误清空，不改动）')
+      }
+      // v0.34.0 主观层：显式传空串/空数组 = 清空该字段（"这条理解不成立了"是一种真实操作，
+      // 不能因为没有内容就当成没传——那样就永远撤不掉一条错的判断）。
+      if (typeof parsed.stance === 'string') patch.stance = parsed.stance.trim() === '' ? null : parsed.stance.trim()
+      if (typeof parsed.affect === 'string') patch.affect = parsed.affect.trim() === '' ? null : parsed.affect.trim()
+      if (parsed.triggers !== undefined) patch.triggers = normalizeKeywords(parsed.triggers)
+      if (typeof parsed.domain === 'string') {
+        const d = parsed.domain.trim()
+        if (d === '') patch.domain = null
+        else if (/^[\p{L}\p{N}_-]+:.+$/u.test(d)) patch.domain = d
+        else rejected.push(`domain「${d}」不是 前缀:主题 形态`)
       }
       // editHistory（建议三）：patch 非空才追加事件；动作=status 变更（archive/stale）
       // 或字段 patch（update），由 patch 内容判定；空 patch（"不更新"语义）无事件。
@@ -998,7 +1102,17 @@ function updateTool(dir: string, privacy: boolean): ToolDefinition {
       }
       // 记忆时间戳 = 最后更新时间：db.update 内部自动刷新 updated_at（任何 update 都刷新）。
       // patch 为空（如只想传 keywords:[] 表达"不更新"）→ 视为调用成功、无字段变化。
-      const ok = Object.keys(patch).length > 0 ? db.update(found.level, found.row.id, patch) : true
+      // v0.34.0：patch 为空不再当成成功。老版本这里返回 ok:true 而实际零变更，
+      // 是「改了两遍都改不进去、工具却说成功了」的根因（元首实测踩过）。
+      if (Object.keys(patch).length === 0) {
+        return {
+          ok: false,
+          id: found.row.id,
+          level: found.level,
+          reason: rejected.length > 0 ? `没有可更新的字段（${rejected.join('；')}）` : '没有传任何可改字段',
+        }
+      }
+      const ok = db.update(found.level, found.row.id, patch)
       // 写痕迹（v0.23.0）：实际落库（patch 非空且 update 成功）才记——空 patch 无字段变化不算写。
       if (ok && Object.keys(patch).length > 0) markWritten(workspace, sessionId ?? 'unknown', [found.row.id], dir)
       return { ok, id: found.row.id, level: found.level }
@@ -1130,7 +1244,7 @@ function homeTool(): ToolDefinition {
 
 export function registerMemoryTools(
   register: (t: ToolDefinition) => void,
-  dir = '.dsh-meow',
+  dir = '.meow-memory-next',
   opts: { privacy?: boolean } = {},
 ): void {
   // 门控判定器经 setMemoryToolGate 注入（apply 期设置；工具工厂签名保持不变）。

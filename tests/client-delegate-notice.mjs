@@ -46,14 +46,14 @@ function check(name, cond) {
   if (!cond) failures++
 }
 
-const REFLECT_SOURCE = { kind: 'plugin', plugin: 'meow-memory', form: 'notice', summary: '记忆反思任务进行中', memory: { kind: 'reflect-marker' } }
-const REFLECT_DONE_SOURCE = { kind: 'plugin', plugin: 'meow-memory', form: 'notice', summary: '记忆反思任务已完成', memory: { kind: 'reflect-done-marker' } }
-const DREAM_SOURCE = { kind: 'plugin', plugin: 'meow-memory', form: 'notice', summary: '梦境记忆整理任务进行中', memory: { kind: 'dream-marker' } }
+const REFLECT_SOURCE = { kind: 'plugin', plugin: 'meow-memory-next', form: 'notice', summary: '记忆反思任务进行中', memory: { kind: 'reflect-marker' } }
+const REFLECT_DONE_SOURCE = { kind: 'plugin', plugin: 'meow-memory-next', form: 'notice', summary: '记忆反思任务已完成', memory: { kind: 'reflect-done-marker' } }
+const DREAM_SOURCE = { kind: 'plugin', plugin: 'meow-memory-next', form: 'notice', summary: '梦境记忆整理任务进行中', memory: { kind: 'dream-marker' } }
 const REFLECT_TEXT = `${REFLECT_DELEGATE_MARKER} 记忆反思任务已在后台启动，独立执行不占用本对话上下文。`
 const REFLECT_DONE_TEXT = `${REFLECT_DONE_DELEGATE_MARKER} 记忆反思任务已完成，成果已写入记忆库。`
 const DREAM_TEXT = `${DREAM_DELEGATE_MARKER} 梦境记忆整理任务已在后台启动，独立执行不占用本对话上下文。`
-const FOLD_REFLECT = '[meow-memory-reflect]\n反思 prompt...'
-const FOLD_DREAM = '[meow-memory-dream]\n整理指令...'
+const FOLD_REFLECT = '[meow-memory-next-reflect]\n反思 prompt...'
+const FOLD_DREAM = '[meow-memory-next-dream]\n整理指令...'
 const INJECT_FIRST = '===== 长期记忆 =====\n【关于你】x'
 
 const NOW = 1_800_000_000_000
@@ -82,7 +82,7 @@ console.log('=== 1. memory.kind 元数据识别 ===')
 // ---- 2. 文本兜底（无 memory 元数据的旧数据） ----
 console.log('=== 2. 文本标记兜底 ===')
 {
-  const noMeta = { kind: 'plugin', plugin: 'meow-memory', form: 'notice' }
+  const noMeta = { kind: 'plugin', plugin: 'meow-memory-next', form: 'notice' }
   const nodes = new Map([
     ['ctx-r', contextNode('ctx-r', REFLECT_TEXT, noMeta)],
     ['ctx-e', contextNode('ctx-e', REFLECT_DONE_TEXT, noMeta)],
@@ -98,10 +98,10 @@ console.log('=== 2. 文本标记兜底 ===')
 console.log('=== 3. 排除非打点节点 ===')
 {
   const nodes = new Map([
-    ['ctx-fold-r', contextNode('ctx-fold-r', FOLD_REFLECT, { kind: 'plugin', plugin: 'meow-memory' })], // 主会话折叠轮（steer）
-    ['ctx-fold-d', contextNode('ctx-fold-d', FOLD_DREAM, { kind: 'plugin', plugin: 'meow-memory' })],
-    ['ctx-inject', contextNode('ctx-inject', INJECT_FIRST, { kind: 'plugin', plugin: 'meow-memory', form: 'snapshot', memory: { kind: 'initial', ids: ['s1'] } })],
-    ['ctx-welcome', contextNode('ctx-welcome', '【meow-memory 首次设置】', { kind: 'plugin', plugin: 'meow-memory', form: 'notice', memory: { kind: 'welcome' } })],
+    ['ctx-fold-r', contextNode('ctx-fold-r', FOLD_REFLECT, { kind: 'plugin', plugin: 'meow-memory-next' })], // 主会话折叠轮（steer）
+    ['ctx-fold-d', contextNode('ctx-fold-d', FOLD_DREAM, { kind: 'plugin', plugin: 'meow-memory-next' })],
+    ['ctx-inject', contextNode('ctx-inject', INJECT_FIRST, { kind: 'plugin', plugin: 'meow-memory-next', form: 'snapshot', memory: { kind: 'initial', ids: ['s1'] } })],
+    ['ctx-welcome', contextNode('ctx-welcome', '【meow-memory-next 首次设置】', { kind: 'plugin', plugin: 'meow-memory-next', form: 'notice', memory: { kind: 'welcome' } })],
     ['ctx-other', contextNode('ctx-other', REFLECT_TEXT, { kind: 'plugin', plugin: 'other', form: 'notice' })],
     ['ctx-compact', contextNode('ctx-compact', 'compact', { kind: 'plugin', plugin: 'compact' })],
     ['u-plain', { key: 'u-plain', kind: 'user', location: turnLoc(1), data: { source: { kind: 'user' }, content: [{ type: 'text', text: REFLECT_TEXT }] } }],
@@ -117,14 +117,14 @@ console.log('=== 3. 排除非打点节点 ===')
 console.log('=== 4. 混合会话互斥 ===')
 {
   const nodes = new Map([
-    ['ctx-inject', contextNode('ctx-inject', INJECT_FIRST, { kind: 'plugin', plugin: 'meow-memory', form: 'snapshot', memory: { kind: 'initial', ids: ['s1'] } })],
-    ['ctx-fold', contextNode('ctx-fold', FOLD_REFLECT, { kind: 'plugin', plugin: 'meow-memory' })],
+    ['ctx-inject', contextNode('ctx-inject', INJECT_FIRST, { kind: 'plugin', plugin: 'meow-memory-next', form: 'snapshot', memory: { kind: 'initial', ids: ['s1'] } })],
+    ['ctx-fold', contextNode('ctx-fold', FOLD_REFLECT, { kind: 'plugin', plugin: 'meow-memory-next' })],
     ['ctx-marker', contextNode('ctx-marker', REFLECT_TEXT, REFLECT_SOURCE)],
   ])
   const s = snapshot(['ctx-inject', 'ctx-fold', 'ctx-marker'], nodes)
   const notices = computeDelegateNotices(s, NOW)
   check('只识别打点 1 条', notices.length === 1 && notices[0]?.id === 'ctx-marker' && notices[0]?.variant === 'reflect')
-  check('打点消息不进折叠组（文本无 [meow-memory-*] marker）', computeFoldGroups(s).length === 1)
+  check('打点消息不进折叠组（文本无 [meow-memory-next-*] marker）', computeFoldGroups(s).length === 1)
 }
 
 // ---- 5. reflect 状态配对（触发→完成交替，in-flight 防重入保证） ----
@@ -190,7 +190,7 @@ console.log('=== 7. 畸形节点防护 ===')
     ['bad-1', { key: 'bad-1', kind: 'context' }], // 无 data
     ['bad-2', { key: 'bad-2', kind: 'context', data: {} }], // 无 source
     ['bad-3', { key: 'bad-3', kind: 'context', data: { source: null } }], // source=null
-    ['bad-4', { key: 'bad-4', kind: 'context', data: { source: { kind: 'plugin', plugin: 'meow-memory' } } }], // 无 content
+    ['bad-4', { key: 'bad-4', kind: 'context', data: { source: { kind: 'plugin', plugin: 'meow-memory-next' } } }], // 无 content
     ['ctx-r', contextNode('ctx-r', REFLECT_TEXT, REFLECT_SOURCE)],
   ])
   const s = snapshot(['bad-1', 'bad-2', 'bad-3', 'bad-4', 'ctx-r'], nodes)

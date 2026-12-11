@@ -1,5 +1,5 @@
 /**
- * meow-memory v2 — PROJECT.md → SQLite 一次性迁移。
+ * meow-memory-next v2 — PROJECT.md → SQLite 一次性迁移。
  *
  * 只在库刚创建（isFresh）且旧文件存在时执行。导入后旧文件改名
  * PROJECT.md.imported 留底（不删——红线：本机文件一律不删除）。
@@ -9,7 +9,7 @@
  *           user_said→project（原话保留）/lesson（纠正语义）；lesson→lesson；
  *           detail→project（含项目结构）/fact；核心区→soul/user。
  *   项目启发式：femwa/femo/FemGen（老写法也认）→ femo；meow-eyes/猫眼→meow-eyes；
- *           meow-memory→meow-memory；dsh-meow/dsh 本体/3080/3081→dsh；
+ *           meow-memory→meow-memory-next；dsh-meow/dsh 本体/3080/3081→dsh；
  *           无法判定→dsh 兜底（dream 复核分拣）。
  */
 
@@ -29,7 +29,7 @@ const CATEGORY_TO_LEVEL: Record<string, { level: Level; corrected?: number }> = 
 const PROJECT_HINTS: Array<[RegExp, string]> = [
   [/femwa|femo|femgen|fe4m/i, 'femo'],   // 匹配词保留 femwa/femGen（老 PROJECT.md 里的写法），输出名统一 femo
   [/meow-eyes|猫眼/i, 'meow-eyes'],
-  [/meow-memory|memory-meow/i, 'meow-memory'],
+  [/meow-memory-next|memory-meow/i, 'meow-memory-next'],
   [/dsh-meow|dsh 本体|3080|3081|known-event|agentPreset|apiproxy/i, 'dsh'],
 ]
 
@@ -105,7 +105,7 @@ function splitCoreLine(line: string): Level {
 }
 
 /** 执行迁移。返回导入条数；无需迁移返回 null。 */
-export function migrateLegacy(db: MemoryDb, workspace: string, dir = '.dsh-meow'): number | null {
+export function migrateLegacy(db: MemoryDb, workspace: string, dir = '.meow-memory-next'): number | null {
   const projectFile = join(workspace, dir, 'PROJECT.md')
   if (!db.isFresh() || !existsSync(projectFile)) return null
 

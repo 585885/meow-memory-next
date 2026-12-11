@@ -1,6 +1,6 @@
 # Tool reference
 
-The seven memory tools meow-memory registers, with every parameter and return value. Tools fall into three permission bands: **read** (search / read / find_similar / project), **write** (remember / update / dream), **directory** (home).
+The seven memory tools meow-memory-next registers, with every parameter and return value. Tools fall into three permission bands: **read** (search / read / find_similar / project), **write** (remember / update / dream), **directory** (home).
 
 > Tool descriptions and returned copy follow the `promptLang` language pack, so under the English or Portuguese pack the descriptions in these tables appear in that language.
 
@@ -141,7 +141,7 @@ Inspect or switch the instance-level global data directory (logs / window-index 
 | Marker | Location |
 |---|---|
 | `default` | The platform user home directory |
-| `dsh-storage` | `<DSH home>/storages/meow-memory` |
+| `dsh-storage` | `<DSH home>/storages/meow-memory-next` |
 | `plugin-root` | `<plugin root>/storage` |
 
 **Switch behaviour**: same-volume move / cross-volume copy; **the old directory is never deleted automatically**; if the target already holds content it is enabled as-is without overwriting; an invalid `target` never switches by mistake (it reports clearly and keeps the current directory). A failed switch leaves data untouched and can be retried later.

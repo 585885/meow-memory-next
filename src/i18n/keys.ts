@@ -1,5 +1,5 @@
 /**
- * meow-memory — UI copy key set (single list, shared by every language pack).
+ * meow-memory-next — UI copy key set (single list, shared by every language pack).
  *
  * `en.ts` must define every key here; `zh.ts` / `pt-br.ts` are typed as
  * `Record<UiKey, string>`, so a missing key fails the build and an extra key
@@ -65,6 +65,7 @@ export const UI_KEYS = [
   'settings.group.privacy',
   'settings.group.delegate',
   'settings.group.dream',
+  'settings.group.evolve',
   'settings.group.language',
   'settings.group.storage',
   'settings.field.enabled.label',
@@ -110,6 +111,10 @@ export const UI_KEYS = [
   'settings.field.dream.timeZone.hint',
   'settings.field.dream.rulesReviewDays.label',
   'settings.field.dream.rulesReviewDays.hint',
+  'settings.field.evolve.enabled.label',
+  'settings.field.evolve.enabled.hint',
+  'settings.field.evolve.maxPerRound.label',
+  'settings.field.evolve.maxPerRound.hint',
   'settings.field.promptLang.label',
   'settings.field.promptLang.hint',
   'settings.field.promptLang.placeholder',

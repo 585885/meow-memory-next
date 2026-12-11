@@ -1,5 +1,5 @@
 /**
- * meow-memory — i18n 核心（client 端 UI/UX 文案，v0.27.0）。
+ * meow-memory-next — i18n 核心（client 端 UI/UX 文案，v0.27.0）。
  *
  * 设计（用户拍板 2026-09-16：UI 跟随 DSH 语言设置）：
  * - **跟随 DSH**：DSH 0.1.5+ 的 locale 服务（@deepseek-ai/dsh-client-locale）是
@@ -26,7 +26,7 @@ import { ptBr } from './pt-br.js'
 import type { UiKey } from './keys.js'
 
 /** 字典命名空间（DSH locale 服务的表键；一个命名空间只能有一个占用者）。 */
-export const NS = 'meow-memory'
+export const NS = 'meow-memory-next'
 
 /** 界面支持的语言（追加语言只改这里 + 加一个字典文件）。 */
 export const SUPPORTED_UI_LOCALES = [
@@ -250,7 +250,7 @@ export function installI18n(ctx: LocaleHostContext, warn: (message: string) => v
         done.push(locale.id)
         continue
       }
-      warn(`[meow-memory] 语言 "${locale.id}" 注册失败（UI 退回英文/中文）：${String(error)}`)
+      warn(`[meow-memory-next] 语言 "${locale.id}" 注册失败（UI 退回英文/中文）：${String(error)}`)
     }
   }
   // ②字典：逐个语言注册（某语言已占用/非法只影响该语言）。重复 install 幂等。
@@ -266,7 +266,7 @@ export function installI18n(ctx: LocaleHostContext, warn: (message: string) => v
         registeredDicts.add(locale.id)
         continue
       }
-      warn(`[meow-memory] 界面字典 "${locale.id}" 注册失败（该语言退回英文）：${String(error)}`)
+      warn(`[meow-memory-next] 界面字典 "${locale.id}" 注册失败（该语言退回英文）：${String(error)}`)
     }
   }
   // ③当前语言：服务的 active 是唯一真源（配置写入后经 setLocale/adopt 发布）。
@@ -280,7 +280,7 @@ export function installI18n(ctx: LocaleHostContext, warn: (message: string) => v
       notify()
     })
   } catch (error) {
-    warn(`[meow-memory] 语言变化订阅失败（文案在切换语言前保持当前语言）：${String(error)}`)
+    warn(`[meow-memory-next] 语言变化订阅失败（文案在切换语言前保持当前语言）：${String(error)}`)
   }
   notify()
   return done
@@ -304,7 +304,7 @@ function notify(): void {
     try {
       fn(active)
     } catch (error) {
-      console.error('[meow-memory] UI 语言订阅者异常：', error)
+      console.error('[meow-memory-next] UI 语言订阅者异常：', error)
     }
   }
 }
@@ -320,7 +320,7 @@ export function onUiLocaleChange(fn: (locale: UiLocale) => void): () => void {
   try {
     fn(active)
   } catch (error) {
-    console.error('[meow-memory] UI 语言订阅者异常：', error)
+    console.error('[meow-memory-next] UI 语言订阅者异常：', error)
   }
   return () => {
     listeners.delete(fn)

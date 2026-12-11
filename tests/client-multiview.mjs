@@ -30,10 +30,10 @@ Object.assign(globalThis, {
 })
 const wait = (ms = 250) => new Promise(resolve => setTimeout(resolve, ms))
 const query = (root, selector) => root.querySelector(selector)
-const foldBody = root => query(root, '[data-meow-memory-body]')
+const foldBody = root => query(root, '[data-meow-memory-next-body]')
 const injAnchor = root => query(root, '[data-meow-injection-anchor]')
 const noticeLabel = root => query(root, '[data-meow-delegate-bubble]')?.textContent
-const hidden = row => row.hasAttribute('data-meow-memory-folded')
+const hidden = row => row.hasAttribute('data-meow-memory-next-folded')
 let syncDispose
 const panes = []
 let checks = 0
@@ -48,7 +48,7 @@ function pane(prefix, { shared = false, fallback = false, parent = document.body
   root.append(flow)
   const composer = document.createElement('div')
   composer.setAttribute('data-composer-seat', '')
-  composer.innerHTML = '<span data-meow-memory-dock style="display:none"></span>'
+  composer.innerHTML = '<span data-meow-memory-next-dock style="display:none"></span>'
   root.append(composer)
   const nodes = new Map()
   const rows = {}
@@ -67,12 +67,12 @@ function pane(prefix, { shared = false, fallback = false, parent = document.body
   }
   const context = (text, meta) => ({
     content: [{ type: 'text', text }], time: Date.now(),
-    source: { kind: 'plugin:meow-memory', memory: meta },
+    source: { kind: 'plugin:meow-memory-next', memory: meta },
   })
   if (!empty) {
     add('injection', 1, 'context', context(`${prefix} memory`, { kind: 'initial' }), `${prefix} injection`)
     add('user', 1, 'user', { source: { kind: 'user' } }, `${prefix} question`)
-    add('reflect', 2, 'context', context('[meow-memory-reflect]', { kind: 'reflect' }), `${prefix} reflection`)
+    add('reflect', 2, 'context', context('[meow-memory-next-reflect]', { kind: 'reflect' }), `${prefix} reflection`)
     add('answer', 2, 'assistant', { status: 'settled', blocks: [] }, `${prefix} answer`)
     add('notice', 3, 'context', context('【记忆整理标记】', { kind: 'dream-marker', sessionId: prefix }), `${prefix} dream`)
   }
@@ -127,9 +127,9 @@ try {
     assert.equal(ptc.flow.querySelectorAll('[data-meow-injection-anchor]').length, 1)
     assert.equal(innerFlow.querySelectorAll('[data-meow-injection-anchor]').length, 0)
     assert.equal(innerFlow2.querySelectorAll('[data-meow-injection-anchor]').length, 0)
-    assert.equal(ptc.flow.querySelectorAll('[data-meow-memory-anchor]').length, 1)
-    assert.equal(innerFlow.querySelectorAll('[data-meow-memory-anchor]').length, 0)
-    assert.equal(innerFlow2.querySelectorAll('[data-meow-memory-anchor]').length, 0)
+    assert.equal(ptc.flow.querySelectorAll('[data-meow-memory-next-anchor]').length, 1)
+    assert.equal(innerFlow.querySelectorAll('[data-meow-memory-next-anchor]').length, 0)
+    assert.equal(innerFlow2.querySelectorAll('[data-meow-memory-next-anchor]').length, 0)
   })
   let mutations = 0
   const watch = new MutationObserver(records => { mutations += records.length })
@@ -146,18 +146,18 @@ try {
   const virt = pane('virtual-scroll')
   virt.flow.removeChild(virt.rows.reflect)
   virt.flow.removeChild(virt.rows.answer)
-  query(virt.root, '[data-meow-memory-anchor] > button').click()
+  query(virt.root, '[data-meow-memory-next-anchor] > button').click()
   check('empty group shows placeholder hint instead of a blank card (#100)', () => {
     const body = foldBody(virt.root)
     assert.equal(body.querySelectorAll('[data-chat-call-id]').length, 0)
-    assert.ok(body.querySelector('[data-meow-memory-unloaded]'))
+    assert.ok(body.querySelector('[data-meow-memory-next-unloaded]'))
     assert.match(body.textContent, /not loaded yet|未加载/)
   })
   virt.flow.append(virt.rows.reflect, virt.rows.answer)
   await wait()
   check('rows mounting later self-heals the expanded card (#100)', () => {
     const body = foldBody(virt.root)
-    assert.equal(body.querySelector('[data-meow-memory-unloaded]'), null)
+    assert.equal(body.querySelector('[data-meow-memory-next-unloaded]'), null)
     assert.match(body.textContent, /virtual-scroll reflection|virtual-scroll answer/)
   })
 
@@ -173,7 +173,7 @@ try {
 
   const x = pane('fork-a', { shared: true })
   const y = pane('fork-b', { shared: true })
-  query(x.root, '[data-meow-memory-anchor] > button').click()
+  query(x.root, '[data-meow-memory-next-anchor] > button').click()
   check('expanding a shared key populates only the clicked view', () => {
     assert.match(foldBody(x.root).textContent, /fork-a answer/)
     assert.equal(foldBody(y.root).style.display, 'none')
@@ -187,7 +187,7 @@ try {
     '<div>整理结论正文。</div>' +
     '<div><span data-chat-call-id="c1">已调用工具并运行了代码</span><span data-chat-call-id="c2">工具调用 memory_search</span></div>' +
     '<div>   </div>'
-  query(junk.root, '[data-meow-memory-anchor] > button').click()
+  query(junk.root, '[data-meow-memory-next-anchor] > button').click()
   check('expanded card strips host shell / tool-call blocks and blank rows (#93)', () => {
     const bodyText = foldBody(junk.root).textContent
     assert.match(bodyText, /整理结论正文/)
@@ -197,7 +197,7 @@ try {
     // 原始行保持原样（只清理克隆体）
     assert.ok(junk.rows.answer.querySelector('[data-chat-call-id]'))
   })
-  query(y.root, '[data-meow-memory-anchor] > button').click()
+  query(y.root, '[data-meow-memory-next-anchor] > button').click()
   check('each view has its own clone signature and contents', () => {
     assert.match(foldBody(y.root).textContent, /fork-b answer/)
     assert.doesNotMatch(foldBody(y.root).textContent, /fork-a/)
@@ -208,13 +208,13 @@ try {
     assert.match(foldBody(x.root).textContent, /streaming tail/)
     assert.doesNotMatch(foldBody(y.root).textContent, /streaming tail/)
   })
-  query(x.root, '[data-meow-memory-anchor] > button').click()
+  query(x.root, '[data-meow-memory-next-anchor] > button').click()
   check('collapse does not collapse a shared key in another view', () => {
     assert.equal(foldBody(x.root).style.display, 'none')
     assert.equal(foldBody(y.root).style.display, 'block')
   })
   // A rebuilt empty card with unchanged source text must not reuse the old card's cache.
-  query(y.root, '[data-meow-memory-anchor]').remove()
+  query(y.root, '[data-meow-memory-next-anchor]').remove()
   await wait()
   check('recreated expanded card is repopulated even when source text is unchanged', () =>
     assert.match(foldBody(y.root).textContent, /fork-b answer/))
@@ -242,7 +242,7 @@ try {
   final3.innerHTML = '<div>[meow-dream-group 3/3 项目总结]</div><div>本组整理完成。项目总结合并为 1 条。</div>'
   dg.flow.append(final3)
   dg.nodes.set('dream-groups-final3', { key: 'dream-groups-final3', kind: 'assistant-step', location: { kind: 'turn', turn: { turn: 2 } }, data: { status: 'settled', blocks: [] } })
-  query(dg.root, '[data-meow-memory-anchor] > button').click()
+  query(dg.root, '[data-meow-memory-next-anchor] > button').click()
   check('dream groups segment by marker with section headings (#95)', () => {
     const body = foldBody(dg.root)
     const heads = body.querySelectorAll('[data-meow-dream-section]')
@@ -261,7 +261,7 @@ try {
   })
   // 无标记的反思轮照旧：单段、不插标题
   const nr = pane('no-marker-reflect')
-  query(nr.root, '[data-meow-memory-anchor] > button').click()
+  query(nr.root, '[data-meow-memory-next-anchor] > button').click()
   check('no-marker groups stay single-segment (#95 fallback)', () => {
     assert.equal(foldBody(nr.root).querySelectorAll('[data-meow-dream-section]').length, 0)
     assert.match(foldBody(nr.root).textContent, /no-marker-reflect answer/)

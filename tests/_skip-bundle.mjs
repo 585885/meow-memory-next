@@ -167,7 +167,7 @@ function startDreamSkipManager() {
   const handleToggle = (sessionId, skip, rollback) => {
     void (async () => {
       try {
-        const resp = await fetch("/meow-memory/skip-dreams", {
+        const resp = await fetch("/meow-memory-next/skip-dreams", {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ sessionId, skip })
@@ -186,7 +186,7 @@ function startDreamSkipManager() {
   };
   const refresh = async () => {
     try {
-      const response = await fetch("/meow-memory/skip-dreams", { cache: "no-store" });
+      const response = await fetch("/meow-memory-next/skip-dreams", { cache: "no-store" });
       if (!response.ok) return;
       const data = await response.json();
       skipped.clear();
@@ -202,7 +202,7 @@ function startDreamSkipManager() {
   let reconnectTimer = 0;
   const connect = () => {
     eventSource?.close();
-    eventSource = new EventSource("/meow-memory/dream-events");
+    eventSource = new EventSource("/meow-memory-next/dream-events");
     eventSource.addEventListener("dream", (raw) => {
       try {
         const data = JSON.parse(raw.data);

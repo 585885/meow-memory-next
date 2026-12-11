@@ -1,4 +1,4 @@
-# meow-memory 短框架词（键值行：`- key: value`，首个半角冒号+空格为分隔符，value 原样保留；行首两格缩进为续行；{name} 占位符由代码填充。此注释行与空行会被解析器忽略）
+# meow-memory-next 短框架词（键值行：`- key: value`，首个半角冒号+空格为分隔符，value 原样保留；行首两格缩进为续行；{name} 占位符由代码填充。此注释行与空行会被解析器忽略）
 
 - inject.title: ===== 长期记忆 =====
 - inject.end: ===== 长期记忆结束 =====
@@ -22,12 +22,14 @@
 - dream.round.atomic: 原子记忆条目
 - dream.round.topic: topic记忆条目
 - dream.round.project-summary: 项目总结
+- dream.round.evolve: 技能沉淀
 - dream.listHeader: 【本组记忆】：
 - dream.groupHeader: 【project：{name}】
 - dream.groupUnlabeled: 无项目 - 全局信息，或缺少项目标签
 - dream.row.keywordsLabel: 关键词:
 - dream.row.none: （无）
 - dream.topic.empty: （本组暂无已建立的 topic 记忆——回顾对话历史，如有新 topic 请按下方指导 2 创建）
+- dream.evolve.noLessons: （本窗口未产生 lesson——只按候选自带的说明判断要不要写）
 - project.unlabeled: 未标记
 - project.header: 【项目：{name}】
 - project.empty: 【项目：{name}】该项目暂无记忆条目。

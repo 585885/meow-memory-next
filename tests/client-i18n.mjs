@@ -65,7 +65,7 @@ for (const key of UI_KEYS) {
 check('三语占位符集合一致', placeholderMismatch.length === 0, placeholderMismatch.slice(0, 5).join(' | '))
 
 check('语言目录含 zh/en/pt-br', SUPPORTED_UI_LOCALES.map((l) => l.id).join(',') === 'zh,en,pt-br')
-check('命名空间 = meow-memory', NS === 'meow-memory')
+check('命名空间 = meow-memory-next', NS === 'meow-memory-next')
 
 // ── 2. 无 DSH 服务时的静态查表（降级路径） ───────────────────────────────────
 console.log('=== 2. 静态查表（老宿主降级） ===')
@@ -162,7 +162,7 @@ const service = makeFakeService()
 const warnings = []
 const installed = installI18n({ get: (name) => (name === 'locale' ? service : undefined) }, (m) => warnings.push(m))
 check('注册语言目录（pt-br，fallback=en）', service.calls.addLanguage.length === 1 && service.calls.addLanguage[0].id === 'pt-br' && service.calls.addLanguage[0].fallback === 'en', JSON.stringify(service.calls.addLanguage))
-check('注册三语字典', service.calls.register.length === 3 && service.calls.register.every((c) => c.ns === 'meow-memory'), JSON.stringify(service.calls.register))
+check('注册三语字典', service.calls.register.length === 3 && service.calls.register.every((c) => c.ns === 'meow-memory-next'), JSON.stringify(service.calls.register))
 check('返回已注册语言列表', installed.join(',') === 'zh,en,pt-br', installed.join(','))
 check('无告警', warnings.length === 0, warnings.join(' | '))
 check('active 跟随服务（en）', getUiLocale() === 'en')
@@ -178,9 +178,9 @@ const thinService = makeFakeService()
 const thin = await bundleSrc('src/i18n/index.ts')
 thin.installI18n({ get: () => thinService })
 thinService.setLocale('pt-br')
-thinService.thinDict('meow-memory', 'pt-br', { 'part.menu': 'SÓ PT-BR' })
+thinService.thinDict('meow-memory-next', 'pt-br', { 'part.menu': 'SÓ PT-BR' })
 check('服务字典有键时取服务值', thin.t('part.menu') === 'SÓ PT-BR')
-thinService.thinDict('meow-memory', 'pt-br', {})
+thinService.thinDict('meow-memory-next', 'pt-br', {})
 check('服务字典缺键落 en（fallback 链）', thin.t('part.menu') === 'Memory participation')
 
 // 重复 install 幂等：不再重复 addLanguage/register。
@@ -217,7 +217,7 @@ hotService.addLanguage = () => {
   throw new Error('locale "pt-br" is already registered')
 }
 hotService.register = () => {
-  throw new Error('locale namespace "meow-memory" already has locale "zh"')
+  throw new Error('locale namespace "meow-memory-next" already has locale "zh"')
 }
 const hotWarnings = []
 const hot = await bundleSrc('src/i18n/index.ts')

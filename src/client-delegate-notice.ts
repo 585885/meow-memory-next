@@ -1,5 +1,5 @@
 /**
- * meow-memory — delegate 打点气泡：反思/梦境独立执行的前端可见提示（状态化）。
+ * meow-memory-next — delegate 打点气泡：反思/梦境独立执行的前端可见提示（状态化）。
  *
  * 背景（猫猫 2026-09-03）：delegate 模式下反思/dream 在 fork 子代理里执行，主会话
  * 只有一条 session.append 的打点消息（delegate.ts buildDelegateMarkerMessage）。
@@ -9,7 +9,7 @@
  * 本模块：识别打点节点 → 隐藏原生 notice 行 → 原位插入折叠横条同款的胶囊气泡。
  * 气泡文字随任务事实状态变化（猫猫拍板 2026-09-03：处理完了就应该显示处理完成；
  * 「三轮三个子代理都跑完了，才显示已完成」）：
- * - dream：接 /meow-memory/dreamed-sessions 对账 + /meow-memory/dream-events SSE
+ * - dream：接 /meow-memory-next/dreamed-sessions 对账 + /meow-memory-next/dream-events SSE
  *   （与 client-dream-icon 同数据源）——dreamed 事件在最后一组收尾时才推，天然满足
  *   「全部组跑完才完成」。状态未知默认「进行中」（打点的语义就是任务刚发出），
  *   只有明确 dreamed 才翻「已完成」。
@@ -19,8 +19,8 @@
  *   系打点且足够新鲜（>30min 的历史打点视为早已完成）。
  *
  * 识别：机器元数据优先（source.memory.kind，与注入 initial/hit、welcome 互斥），
- * 文本标记兜底（防旧数据/元数据丢失）。与主会话折叠轮（[meow-memory-reflect]/
- * [meow-memory-dream] 文本 marker）天然不撞——两者文本不同。
+ * 文本标记兜底（防旧数据/元数据丢失）。与主会话折叠轮（[meow-memory-next-reflect]/
+ * [meow-memory-next-dream] 文本 marker）天然不撞——两者文本不同。
  *
  * 与 client-fold 同款纪律：
  * - 纯计算（computeDelegateNotices）与 DOM（applyDelegateNotices）分层，纯计算可单测；
@@ -130,7 +130,7 @@ function delegateVariantOf(node: NoticeNodeLike): DelegateVariant | undefined {
   if (memKind === 'reflect-marker') return 'reflect'
   if (memKind === 'reflect-done-marker') return 'reflect-done'
   if (memKind === 'dream-marker') return 'dream'
-  // 文本兜底：无元数据的旧数据。文本标记与折叠 marker（[meow-memory-reflect]）不同，不撞。
+  // 文本兜底：无元数据的旧数据。文本标记与折叠 marker（[meow-memory-next-reflect]）不同，不撞。
   const text = noticeText(node)
   if (text.includes(REFLECT_DONE_DELEGATE_MARKER)) return 'reflect-done'
   if (text.includes(REFLECT_DELEGATE_MARKER)) return 'reflect'
@@ -259,7 +259,7 @@ function ensureCss(): void {
     stale.remove()
   }
   const tag = document.createElement('style')
-  tag.dataset.plugin = 'meow-memory-delegate-notice'
+  tag.dataset.plugin = 'meow-memory-next-delegate-notice'
   tag.dataset.pluginCss = CSS_ID
   tag.textContent = NOTICE_CSS
   document.head.appendChild(tag)
@@ -320,7 +320,7 @@ export function applyDelegateNotices(containers: readonly HTMLElement[], groups:
 
 /**
  * 启动 dream 状态同步（气泡文案的状态源）：
- * 挂载时全量对账 /meow-memory/dreamed-sessions，增量走共享轮询
+ * 挂载时全量对账 /meow-memory-next/dreamed-sessions，增量走共享轮询
  * subscribeDreamEvents（client-dream-events.ts，2026-09-05 连接池修复：替代原
  * 每管理器一条的 dream-events SSE 长连接）。状态变化时通知各个已挂载视图重新计算
  * 并调用 applyDelegateNotices（气泡文本随状态翻转，如「进行中……」→「已完成。」）。
@@ -337,7 +337,7 @@ export function startDelegateStateSync(): () => void {
 
   const refresh = async (): Promise<void> => {
     try {
-      const response = await fetch('/meow-memory/dreamed-sessions', { cache: 'no-store' })
+      const response = await fetch('/meow-memory-next/dreamed-sessions', { cache: 'no-store' })
       if (!response.ok) return
       const data = await response.json() as { sessionIds?: unknown; dreamingIds?: unknown }
       if (disposed) return

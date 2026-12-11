@@ -2,7 +2,7 @@
  * client-dream-events.ts — dream 状态增量共享源（2026-09-05 连接池修复）。
  *
  * 此前 dream-icon / dream-skip / delegate-notice 三个管理器各开一条
- * EventSource('/meow-memory/dream-events')——单页 3 条 HTTP/1.1 长连接，加上
+ * EventSource('/meow-memory-next/dream-events')——单页 3 条 HTTP/1.1 长连接，加上
  * 官方 events.mux / events.host 两条 ws，同源浏览器连接池（每域 6 条）只剩 1
  * 条余量：同源第二个标签页或刷新会被饿死（前端「第二个窗口打不开 / 刷新打不
  * 开 / 越来越卡」的直接原因，3080/3081 皆然，旧引擎的页面级 SSE 只是压垮线的
@@ -59,8 +59,8 @@ export async function pollDreamEventsOnce(): Promise<void> {
   let scopes: Map<string, { dream: boolean; inject: boolean; write: boolean }>
   try {
     const [statesRes, skipRes] = await Promise.all([
-      fetch('/meow-memory/dreamed-sessions', { cache: 'no-store' }),
-      fetch('/meow-memory/skip-dreams', { cache: 'no-store' }),
+      fetch('/meow-memory-next/dreamed-sessions', { cache: 'no-store' }),
+      fetch('/meow-memory-next/skip-dreams', { cache: 'no-store' }),
     ])
     if (!statesRes.ok || !skipRes.ok) return
     const statesData = await statesRes.json() as { sessionIds?: unknown; dreamingIds?: unknown }

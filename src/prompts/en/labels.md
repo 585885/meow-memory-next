@@ -1,4 +1,4 @@
-# meow-memory short framework words (key-value lines: `- key: value`; the first ASCII colon+space is the separator, the value is kept verbatim; a line starting with two spaces continues the previous value; {name} placeholders are filled in by the code. This comment line and blank lines are ignored by the parser.)
+# meow-memory-next short framework words (key-value lines: `- key: value`; the first ASCII colon+space is the separator, the value is kept verbatim; a line starting with two spaces continues the previous value; {name} placeholders are filled in by the code. This comment line and blank lines are ignored by the parser.)
 
 - inject.title: ===== LONG-TERM MEMORY =====
 - inject.end: ===== END OF LONG-TERM MEMORY =====
@@ -22,12 +22,14 @@
 - dream.round.atomic: atomic memory entries
 - dream.round.topic: topic memory entries
 - dream.round.project-summary: project summary
+- dream.round.evolve: skill distillation
 - dream.listHeader: [Entries in this group]:
 - dream.groupHeader: [project: {name}]
 - dream.groupUnlabeled: no project - global information, or missing a project label
 - dream.row.keywordsLabel: keywords:
 - dream.row.none: (none)
 - dream.topic.empty: (no topic memories in this group yet — look back over the conversation, and if there is a new topic, create it following guideline 2 below)
+- dream.evolve.noLessons: (no lessons in this window — judge from each candidate's own summary whether it is worth writing)
 - project.unlabeled: unlabeled
 - project.header: [project: {name}]
 - project.empty: [project: {name}] No memory entries for this project yet.

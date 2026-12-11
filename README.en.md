@@ -1,11 +1,16 @@
-# meow-memory 🐱📝
+# meow-memory-next 🐱📝
 
 | [中文](README.md) | [English](README.en.md) | [Português (BR)](README.pt-br.md) | [MIT License](LICENSE) |
 | :---: | :---: | :---: | :---: |
 
 Cross-session memory for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH).
 
-Version **0.31.0** ｜ Changelog: [CHANGELOG.md](CHANGELOG.md) ｜ Supports **dsh 0.1.5**
+- **Author**: Alisa Mikhailovna Kujou（元首 / 585885）
+- **Repository**: https://github.com/585885/meow-memory-next
+- Version **0.34.1** ｜ Changelog: [CHANGELOG.md](CHANGELOG.md) ｜ Supports **dsh 0.1.5**
+
+> **Fork notice**: meow-memory-next is maintained by Alisa Mikhailovna Kujou（元首 / 585885） at https://github.com/585885/meow-memory-next, renamed and extended from the 0.34.0 build of [meow-memory / dsh-meow-memory](https://github.com/Phant0Meow/dsh-meow-memory) (MIT, original author Phant0Meow), under the upstream MIT license with its copyright notice retained.
+
 
 ## ✨ Features
 
@@ -13,12 +18,17 @@ Version **0.31.0** ｜ Changelog: [CHANGELOG.md](CHANGELOG.md) ｜ Supports **ds
 - **First-turn injection (long-term memory block)**: before the first user message, soul / user / design principles / memory guide are injected. The memory is inserted as an independent plugin snapshot directly before the real user message; **the user's prompt is never rewritten**, and **no keyword hits run on the first turn** (hits start from the second message).
 - **Per-message keyword hits**: from the second user message on, every real user message is matched against fact/lesson/rules/topic (scope = global + current-project anchor) and the top-2 hits are injected. Matching is based on **entry keywords**, not full text.
 - **Current-project anchor**: any `memory_remember/search/update/project` call with a `project` parameter anchors the session's current project; unanchored sessions only hit global entries (casual chat stays unaffected).
-- **Cache-friendly by design**: the static `meow-memory:guide` section is registered in the system prompt once — constant text, so it cannot break the provider's KV cache.
+- **Cache-friendly by design**: the static `meow-memory-next:guide` section is registered in the system prompt once — constant text, so it cannot break the provider's KV cache.
 - **Post-compaction re-injection**: after a session is compacted, the next turn automatically re-injects the long-term snapshot plus the project overviews this session fetched via `memory_project`, plus the entries this session wrote or updated — so the AI never suddenly goes amnesiac after compaction.
 - **Three things on top of the layers**: writes dedup and merge automatically; displayed timestamps are always `updated_at`; global information uses the global marker (distinct from leaving the field blank).
 - **Per-window dream**: a window becomes dream-eligible once idle ≥ 3 hours, and its own main agent consolidates in rounds (atomic memories / topic / project summary); **peak-hour suppression** (09:00–12:00 and 14:00–18:00 in the configured `timeZone`, default Asia/Shanghai — the API's peak-tariff hours) prevents triggering. Typing `/dream` consolidates immediately on demand.
+- **Retrieval denoising**: a score gate (`minScore 6` / 0.35 × top hit / keep at least 3) + **field-weighted BM25** (keywords ×3, triggers/domain ×2, body ×1) + score ordering; `memory_search` reports `dropped` so you can see how much literal noise was cut.
+- **Subjective layer**: entries can carry `stance` (how the AI reads this), `affect` (emotion, `label:intensity`), `triggers` ("what questions should hit me"), `domain` (controlled `prefix:topic` tag) — injections include "my take" alongside the fact.
+- **Reflection-driven self-evolution**: the 4th dream round consumes candidates registered during reflection and writes reusable lessons as `skills/<slug>/SKILL.md`; state is inferred from whether the file actually landed, not from the model's claim. Config: `evolve.{enabled,maxPerRound}`.
+- **Faster**: token frequencies are cached with the tokenization, and `df` counts only query terms — a single search on a real library (751 active rows) went from 142ms to **28ms**, ~6ms on the per-message hit path; 31 indexes plus an automatic WAL checkpoint after every dream.
+- **Automatic pruning after every dream**: housekeeping runs at the end of consolidation — a WAL checkpoint (TRUNCATE), `dream_meta` trimmed past 20,000 characters, and the dream log capped at the latest 200 entries. Every step is wrapped in try/catch, so a failure never throws or invalidates the consolidation.
 - **Reflection**: after ≥7 consecutive tool steps within one task the plugin asks the model whether anything since the last consolidation is worth remembering. A turn whose last tool is a `memory_*` tool counts as already consolidated (no re-reflection).
-- **External memory trust gate**: a workspace-carried `.dsh-meow` that was not created on this machine (e.g. a cloned external repo) is paused by default — one notice on the first round, then `/meow-trust` re-enables instantly; libraries created locally and workspaces opened before the upgrade are trusted automatically, so normal use never notices.
+- **External memory trust gate**: a workspace-carried `.meow-memory-next` that was not created on this machine (e.g. a cloned external repo) is paused by default — one notice on the first round, then `/meow-trust` re-enables instantly; libraries created locally and workspaces opened before the upgrade are trusted automatically, so normal use never notices.
 - **Client UI**: injected text collapses into a slim bar, reflection/dream turns collapse into one expandable card, and the session list shows dream state icons (🌙 consolidated / breathing moon in progress / muted-gray slashed moon skipped).
 - **No separately installed runtime dependencies**: `node:sqlite` + an esbuild bundle (`lib/index.js`); the DSH Host resolves the `schemastery` and `dsh-llm` peers. No native modules.
 
@@ -27,7 +37,7 @@ Version **0.31.0** ｜ Changelog: [CHANGELOG.md](CHANGELOG.md) ｜ Supports **ds
 ### One-command install (recommended)
 
 ```sh
-dsh plugin --profile web add github:Phant0Meow/dsh-meow-memory
+dsh plugin --profile web add github:585885/meow-memory-next
 ```
 
 One command and it works: the package compiles itself on install (it ships a `prepare` script), mounts automatically, and new sessions load the plugin after you restart `dsh web`.
@@ -39,10 +49,10 @@ One command and it works: the package compiles itself on install (it ships a `pr
 ```sh
 # 1. Install into the profile's node_modules (the loader resolves plugins there)
 cd $DSH_HOME/profiles/web          # default home: ~/.dsh/profiles/web
-npm install meow-memory
+npm install meow-memory-next   # 若未发布到 npm，请用上面的 GitHub 一键安装
 
 # 2. Add the package to the profile's assembly bundles in package.json (recommended since v0.9.0):
-#    "dsh": { "profile": { "bundles": ["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-web-app", "meow-memory"] } }
+#    "dsh": { "profile": { "bundles": ["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-web-app", "meow-memory-next"] } }
 #    (the package ships a dsh.bundle.patch; bundle assembly inserts it. Profile-patch
 #     `insert` entries address existing ids — a new plugin not in the tree reports
 #     "entry not found", so new plugins go through the bundles array.)
@@ -53,7 +63,7 @@ npm install meow-memory
 ### Remove
 
 ```sh
-dsh plugin --profile web remove meow-memory
+dsh plugin --profile web remove meow-memory-next
 ```
 
 ### PT-BR fork
@@ -61,7 +71,7 @@ dsh plugin --profile web remove meow-memory
 For a build packaged for Brazilian Portuguese, see [coutogilson](https://github.com/coutogilson)'s fork:
 
 ```sh
-dsh plugin --profile web add github:coutogilson/dsh-meow-memory
+dsh plugin --profile web add github:585885/meow-memory-next
 ```
 
 ### By hand (any DSH install, no npm needed)
@@ -70,12 +80,12 @@ dsh plugin --profile web add github:coutogilson/dsh-meow-memory
 
    ```sh
    mkdir -p ~/.dsh/profiles/web/node_modules
-   ln -s /path/to/meow-memory ~/.dsh/profiles/web/node_modules/meow-memory
+   ln -s /path/to/meow-memory-next ~/.dsh/profiles/web/node_modules/meow-memory-next
    ```
 
    (On Windows: `New-Item -ItemType Junction ...` — NTFS junction, no admin needed.)
 
-2. Add `meow-memory` to the profile `package.json`'s `dsh.profile.bundles` (same as above).
+2. Add `meow-memory-next` to the profile `package.json`'s `dsh.profile.bundles` (same as above).
 
 3. Restart `dsh web`. New sessions pick up the plugin automatically.
 
@@ -87,14 +97,14 @@ The plugin never hardcodes a version: it probes host capabilities at runtime, so
 
 ## ⚙️ Configuration
 
-All fields are optional (profile patch or `cordis.patch.yml`). **You don't have to hand-edit files**: the DSH settings page has a dedicated "喵记忆" tab for this plugin (peer of General/Models/Plugins) where every option below is editable in place, saved per-field with one-click restore-to-default (restoring means the plugin's built-in factory default, not the patch baseline); reload/restart the meow-memory plugin after saving for changes to take effect.
+All fields are optional (profile patch or `cordis.patch.yml`). **You don't have to hand-edit files**: the DSH settings page has a dedicated "喵记忆" tab for this plugin (peer of General/Models/Plugins) where every option below is editable in place, saved per-field with one-click restore-to-default (restoring means the plugin's built-in factory default, not the patch baseline); reload/restart the meow-memory-next plugin after saving for changes to take effect.
 
 ```yaml
-- id: meow-memory
-  name: 'meow-memory'
+- id: meow-memory-next
+  name: 'meow-memory-next'
   config:
     enabled: true          # master switch
-    projectDir: '.dsh-meow' # memory directory, relative to the workspace
+    projectDir: '.meow-memory-next' # memory directory, relative to the workspace
     promptLang: 'zh'       # ⚠️ set this on first use (see note below)
     hitTopK: 2             # max keyword-hit entries injected per user message
     dream:
@@ -180,7 +190,7 @@ profile, without model calls.
 
 ## 🙏 Acknowledgments
 
-Thanks to every contributor who made meow-memory better:
+Thanks to every upstream meow-memory contributor — these changes are inherited in this fork and keep meow-memory-next improving:
 
 - **[daveycodez](https://github.com/daveycodez)** — English language pack & tokenizer ([PR #6](https://github.com/Phant0Meow/dsh-meow-memory/pull/6), shipped in v0.22.0)
 - **[chenmzh](https://github.com/chenmzh)** — isolated memory injections into independent plugin snapshot messages, fixing session title pollution ([PR #10](https://github.com/Phant0Meow/dsh-meow-memory/pull/10))

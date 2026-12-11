@@ -1,5 +1,5 @@
 /**
- * meow-memory — 设置页「喵记忆」标签页（0.1.6 / 0.1.7 双版本）。
+ * meow-memory-next — 设置页「喵记忆」标签页（0.1.6 / 0.1.7 双版本）。
  *
  * 形态：settings.section 顶级分区（与「通用」「模型」「插件」平级），两版都有
  * 该 slot（0.1.7 官方自己的「通用」「账号」「Agent 预设」页同款注册形状）。
@@ -8,12 +8,12 @@
  *   （契约照 meow-cachebilling 验证过的实现；host 半身 installSettingsSection
  *   注册同名命名空间，index.ts applyInner 最前面，base=CONFIG_DEFAULTS 预填）。
  * - 0.1.7：settingsScope 被官方移除，改用设置域基础服务 configForms——
- *   get(entryId) 按命名空间（= entry id = 'meow-memory'）取共享表单，其
+ *   get(entryId) 按命名空间（= entry id = 'meow-memory-next'）取共享表单，其
  *   getSnapshot/subscribe/set/unset 与组件消费的 scope 形状同构，组件零改动。
  *   Host 侧 describe() 自动把所有带 schema 的活跃插件列为命名空间
  *   （value/base/user 三层），本插件 Config 照常声明，数据源两版同源。
  *
- * 生效语义（诚实版）：meow-memory 的 config 在 apply 时解析，保存写入 settings.yaml
+ * 生效语义（诚实版）：meow-memory-next 的 config 在 apply 时解析，保存写入 settings.yaml
  * 的 user 层后需热重载/重启插件生效——页面顶栏明示，不做静默假生效。
  * 层级：patch config（cordis.patch.yml）=装配基线；标签页 user 层字段级覆盖；
  * dream/delegate 子对象浅合并（只改一个子字段不丢其余键）。
@@ -23,8 +23,8 @@ import * as React from 'react'
 import { factoryDefaultOf } from './defaults.js'
 import { getUiLocale, onUiLocaleChange, t, UI_KEYS, type UiKey } from './i18n/index.js'
 
-const SETTINGS_NS = 'meow-memory'
-const CSS_ID = 'meow-memory-settings-css'
+const SETTINGS_NS = 'meow-memory-next'
+const CSS_ID = 'meow-memory-next-settings-css'
 
 const CSS = `
 .meowmm_set_page{color:var(--dsw-alias-label-primary);display:flex;flex-direction:column;gap:10px;max-width:760px;padding:4px 0}
@@ -129,6 +129,15 @@ const FIELDS: GroupSpec[] = [
     ],
   },
   {
+    // v0.34.0：进化轮是 dream 的第四组，但配置叶子不同（evolve.* 与 dream.* 并列），
+    // 放独立分组比塞进 dream 组更清楚——关掉它也等于「dream 只跑前三组」。
+    title: 'settings.group.evolve',
+    fields: [
+      { key: 'enabled', sub: 'evolve', label: 'settings.field.evolve.enabled.label', type: 'bool', hint: 'settings.field.evolve.enabled.hint' },
+      { key: 'maxPerRound', sub: 'evolve', label: 'settings.field.evolve.maxPerRound.label', type: 'num', hint: 'settings.field.evolve.maxPerRound.hint' },
+    ],
+  },
+  {
     title: 'settings.group.language',
     fields: [
       { key: 'promptLang', label: 'settings.field.promptLang.label', type: 'str', hint: 'settings.field.promptLang.hint', placeholder: 'settings.field.promptLang.placeholder' },
@@ -137,14 +146,14 @@ const FIELDS: GroupSpec[] = [
   {
     title: 'settings.group.storage',
     fields: [
-      { key: 'projectDir', label: 'settings.field.projectDir.label', type: 'str', hint: 'settings.field.projectDir.hint', placeholder: '.dsh-meow' },
-      { key: 'homeDir', label: 'settings.field.homeDir.label', type: 'homeDir', hint: 'settings.field.homeDir.hint', placeholder: 'D:\\data\\meow-memory' },
+      { key: 'projectDir', label: 'settings.field.projectDir.label', type: 'str', hint: 'settings.field.projectDir.hint', placeholder: '.meow-memory-next' },
+      { key: 'homeDir', label: 'settings.field.homeDir.label', type: 'homeDir', hint: 'settings.field.homeDir.hint', placeholder: 'D:\\data\\meow-memory-next' },
       { key: 'autoMigrate', label: 'settings.field.autoMigrate.label', type: 'bool', hint: 'settings.field.autoMigrate.hint' },
     ],
   },
 ]
 
-/** 占位符既可为字面量（'.dsh-meow'）也可为 i18n 键：是已知键则翻译，否则原样。 */
+/** 占位符既可为字面量（'.meow-memory-next'）也可为 i18n 键：是已知键则翻译，否则原样。 */
 function placeholderOf(spec: FieldSpec): string | undefined {
   if (spec.placeholder === undefined) return undefined
   return (UI_KEYS as readonly string[]).includes(spec.placeholder)
@@ -289,7 +298,7 @@ export function MemorySettingsSection(props: { scope: any }): any {
     }
     // 诊断留痕（0.1.7 宿主对被拒写入静默、无服务端日志可查）：mode/返回值/回读值
     // 一次看全——configForms.set 的 boolean=false 即宿主拒收（含 revision 围栏）。
-    console.info('[meow-memory] settings write', spec.key, {
+    console.info('[meow-memory-next] settings write', spec.key, {
       mode: snap.mode,
       setReturned: setOk,
       userNow: (scope.getSnapshot().user as Record<string, unknown> | undefined)?.[spec.sub === undefined ? spec.key : `${String(spec.sub)}.${String(spec.key)}`],
@@ -632,7 +641,7 @@ export async function probeMutationRejection(field: string, value: unknown): Pro
     // 必须经 ctx.get 软取（softService，get 不抛）——femo 插件同款坑（2026-09-25 复验）。
     const remote = softService(probeCtx, 'remote')?.settings
     if (typeof remote?.describe !== 'function' || typeof remote?.mutate !== 'function') {
-      console.info('[meow-memory] probe: remote.settings unavailable', {
+      console.info('[meow-memory-next] probe: remote.settings unavailable', {
         hasCtx: probeCtx !== null,
         hasGet: typeof probeCtx?.get === 'function',
       })
@@ -642,8 +651,8 @@ export async function probeMutationRejection(field: string, value: unknown): Pro
     // typert 信封形状：{ok, value:{namespaces,...}}（configForms 同款读法 response.value）——
     // 直读 .namespaces 恒 undefined=假阴性（2026-09-25 首版探针的坑）。
     const view = (describe as any)?.ok === true ? (describe as any).value : describe
-    const ns = view?.namespaces?.find((row: any) => row?.ns === 'meow-memory')
-    console.info('[meow-memory] probe describe:', JSON.stringify({
+    const ns = view?.namespaces?.find((row: any) => row?.ns === 'meow-memory-next')
+    console.info('[meow-memory-next] probe describe:', JSON.stringify({
       ok: (describe as any)?.ok,
       nsListed: ns !== undefined,
       all: view?.namespaces?.map((row: any) => row?.ns),
@@ -651,12 +660,12 @@ export async function probeMutationRejection(field: string, value: unknown): Pro
       writable: view?.writable,
     }))
     if (ns === undefined) return
-    const response = await remote.mutate('meow-memory', [{ op: 'set', path: [field], value }], ns.revision)
-    console.info('[meow-memory] probe mutate envelope:', JSON.stringify(response))
+    const response = await remote.mutate('meow-memory-next', [{ op: 'set', path: [field], value }], ns.revision)
+    console.info('[meow-memory-next] probe mutate envelope:', JSON.stringify(response))
     const err = (response as any)?.error as any
     if (err) {
       // typert 信封的 message/cause 常是非枚举属性，JSON.stringify 不显——必须显式读
-      console.info('[meow-memory] probe mutate error fields:', JSON.stringify({
+      console.info('[meow-memory-next] probe mutate error fields:', JSON.stringify({
         code: err.code,
         message: err.message ?? null,
         details: err.details ?? null,
@@ -667,11 +676,11 @@ export async function probeMutationRejection(field: string, value: unknown): Pro
       // 二分实验：mutate（逐字段 op+路径白名单）失败 → 换 update（整体 patch 合并，
       // 跳过路径校验）。若 update ok=true → 拒因锁死在 mutate 专属段，且写入已补上；
       // 若 update 仍拒 → 拒因在公共准入段（entry/schema/edit），拿 update envelope 对比。
-      const upd = await remote.update('meow-memory', { [field]: value }, ns.revision)
-      console.info('[meow-memory] probe update envelope:', JSON.stringify(upd))
+      const upd = await remote.update('meow-memory-next', { [field]: value }, ns.revision)
+      console.info('[meow-memory-next] probe update envelope:', JSON.stringify(upd))
       const uerr = (upd as any)?.error as any
       if (uerr) {
-        console.info('[meow-memory] probe update error fields:', JSON.stringify({
+        console.info('[meow-memory-next] probe update error fields:', JSON.stringify({
           code: uerr.code,
           message: uerr.message ?? null,
           causeMessage: uerr.cause instanceof Error ? uerr.cause.message : uerr.cause?.message ?? null,
@@ -679,7 +688,7 @@ export async function probeMutationRejection(field: string, value: unknown): Pro
       }
     }
   } catch (e) {
-    console.info('[meow-memory] probe threw:', e instanceof Error ? e.message : String(e))
+    console.info('[meow-memory-next] probe threw:', e instanceof Error ? e.message : String(e))
   }
 }
 
@@ -692,7 +701,7 @@ function injectSettingsCss(): void {
   let tag = document.querySelector(`style[data-plugin-css="${CSS_ID}"]`) as HTMLStyleElement | null
   if (tag === null) {
     tag = document.createElement('style')
-    tag.dataset.plugin = 'meow-memory-settings'
+    tag.dataset.plugin = 'meow-memory-next-settings'
     tag.dataset.pluginCss = CSS_ID
     document.head.appendChild(tag)
   }
@@ -756,7 +765,7 @@ export function applySettingsPage(ctx: any, opts?: SettingsPageMountOptions): ()
           MemorySettingsSection,
         )
       } catch (error) {
-        console.info('[meow-memory] settings.section 尚未声明，跳过本次注册（插槽就绪后由 inject 回调补挂）：',
+        console.info('[meow-memory-next] settings.section 尚未声明，跳过本次注册（插槽就绪后由 inject 回调补挂）：',
           error instanceof Error ? error.message : String(error))
       }
     }
@@ -811,7 +820,7 @@ export function applySettingsPage(ctx: any, opts?: SettingsPageMountOptions): ()
       attempts += 1
       if (mountDisposer === null && attempts >= maxPollAttempts) {
         stopPoll()
-        console.info('[meow-memory] configForms 服务未就绪（0.1.7 设置页未注册；插件其余功能不受影响）')
+        console.info('[meow-memory-next] configForms 服务未就绪（0.1.7 设置页未注册；插件其余功能不受影响）')
       }
     }, pollMs)
   }

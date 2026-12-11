@@ -1,4 +1,4 @@
-# palavras curtas de estrutura do meow-memory (linhas chave-valor: `- key: value`; o primeiro dois-pontos ASCII + espaço é o separador, o valor é mantido literalmente; uma linha que começa com dois espaços continua o valor anterior; os placeholders {name} são preenchidos pelo código. Esta linha de comentário e as linhas em branco são ignoradas pelo parser.)
+# palavras curtas de estrutura do meow-memory-next (linhas chave-valor: `- key: value`; o primeiro dois-pontos ASCII + espaço é o separador, o valor é mantido literalmente; uma linha que começa com dois espaços continua o valor anterior; os placeholders {name} são preenchidos pelo código. Esta linha de comentário e as linhas em branco são ignoradas pelo parser.)
 
 - inject.title: ===== MEMÓRIA DE LONGO PRAZO =====
 - inject.end: ===== FIM DA MEMÓRIA DE LONGO PRAZO =====
@@ -22,12 +22,14 @@
 - dream.round.atomic: entradas de memória atômicas
 - dream.round.topic: entradas de memória de topic
 - dream.round.project-summary: resumo de projeto
+- dream.round.evolve: destilação de skills
 - dream.listHeader: [Entradas neste grupo]:
 - dream.groupHeader: [project: {name}]
 - dream.groupUnlabeled: sem projeto - informação global, ou faltando o rótulo de projeto
 - dream.row.keywordsLabel: keywords:
 - dream.row.none: (nenhuma)
 - dream.topic.empty: (ainda não há memórias de topic neste grupo — reveja a conversa e, se houver um novo topic, crie-o seguindo a diretriz 2 abaixo)
+- dream.evolve.noLessons: (nenhuma lesson nesta janela — julgue apenas pelo resumo de cada candidata se vale a pena escrever)
 - project.unlabeled: sem rótulo
 - project.header: [project: {name}]
 - project.empty: [project: {name}] Ainda não há entradas de memória para este projeto.

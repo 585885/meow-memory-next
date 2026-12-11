@@ -83,12 +83,12 @@ function fakeEl({ classes = '', attrs = {}, children = [], parent = null } = {})
 
 // ---- 1. label 识别 ----
 console.log('=== 1. isMeowDelegateLabel ===')
-check('reflect label 命中', isMeowDelegateLabel('meow-memory reflect') === true)
-check('dream 组 label 命中', isMeowDelegateLabel('meow-memory dream 2/3') === true)
-check('aria-label 带后缀命中（行 secondary/metrics）', isMeowDelegateLabel('meow-memory reflect · one-shot · inactive · 1.2k tok') === true)
+check('reflect label 命中', isMeowDelegateLabel('meow-memory-next reflect') === true)
+check('dream 组 label 命中', isMeowDelegateLabel('meow-memory-next dream 2/3') === true)
+check('aria-label 带后缀命中（行 secondary/metrics）', isMeowDelegateLabel('meow-memory-next reflect · one-shot · inactive · 1.2k tok') === true)
 check('非字符串不命中', isMeowDelegateLabel(undefined) === false && isMeowDelegateLabel(42) === false)
 check('用户手动子代理 label 不命中', isMeowDelegateLabel('帮我调研一下 dsh 插件生态') === false)
-check('前缀近似串不命中（meow-memoryx）', isMeowDelegateLabel('meow-memoryx 任务') === false)
+check('前缀近似串不命中（meow-memory-nextx）', isMeowDelegateLabel('meow-memory-nextx 任务') === false)
 
 // ---- 2. 谱系计数 ----
 console.log('=== 2. indexSubagentDescendantCount ===')
@@ -116,8 +116,8 @@ function catalogOf(state, entriesState, entries) {
     subagentsByParent: { root: { state: entriesState, entries } },
   }
 }
-const MINE = { kind: 'child', id: 's1', label: 'meow-memory reflect', activity: 'inactive' }
-const MINE_RUNNING = { kind: 'child', id: 's2', label: 'meow-memory dream 1/2', activity: 'running' }
+const MINE = { kind: 'child', id: 's1', label: 'meow-memory-next reflect', activity: 'inactive' }
+const MINE_RUNNING = { kind: 'child', id: 's2', label: 'meow-memory-next dream 1/2', activity: 'running' }
 const OTHER = { kind: 'child', id: 'u1', label: '帮我调研插件生态', activity: 'running' }
 
 check('state 缺省 → fail-open', computeVanishDecision(undefined).known === false)
@@ -159,7 +159,7 @@ check('catalog error → fail-open', computeVanishDecision(catalogOf(undefined, 
 console.log('=== 4. vanishRows ===')
 {
   const rows = [
-    fakeEl({ attrs: { role: 'treeitem', 'aria-label': 'meow-memory reflect · one-shot · inactive' } }),
+    fakeEl({ attrs: { role: 'treeitem', 'aria-label': 'meow-memory-next reflect · one-shot · inactive' } }),
     fakeEl({ attrs: { role: 'treeitem', 'aria-label': '帮我调研插件生态 · continuable · running' } }),
     fakeEl({ attrs: { role: 'treeitem' } }),
   ]
@@ -173,7 +173,7 @@ console.log('=== 4. vanishRows ===')
   vanishRows()
   check('失配行恢复显示', rows[0].style.display === '' && rows[0].getAttribute('data-meow-vanish-row') === null)
   // 幂等：重复应用不抖动。
-  rows[0].attrs['aria-label'] = 'meow-memory dream 1/3 · one-shot · running'
+  rows[0].attrs['aria-label'] = 'meow-memory-next dream 1/3 · one-shot · running'
   vanishRows()
   const displayAfterFirst = rows[0].style.display
   vanishRows()

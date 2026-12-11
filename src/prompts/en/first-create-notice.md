@@ -1,4 +1,4 @@
-【meow-memory 首次建库提示】
+【meow-memory-next 首次建库提示】
 记忆库刚刚在当前工作区创建：{dbPath}。
 
 两点须知：

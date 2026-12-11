@@ -107,7 +107,7 @@ function startDreamIconManager() {
   const replay = () => applyDreamIcons(mergeIconStates(dreamStates, skippedIds));
   const refreshSkips = async () => {
     try {
-      const response = await fetch("/meow-memory/skip-dreams", { cache: "no-store" });
+      const response = await fetch("/meow-memory-next/skip-dreams", { cache: "no-store" });
       if (!response.ok) return;
       const data = await response.json();
       skippedIds.clear();
@@ -121,7 +121,7 @@ function startDreamIconManager() {
   };
   const refresh = async () => {
     try {
-      const response = await fetch("/meow-memory/dreamed-sessions", { cache: "no-store" });
+      const response = await fetch("/meow-memory-next/dreamed-sessions", { cache: "no-store" });
       if (!response.ok) return;
       const data = await response.json();
       dreamStates.clear();
@@ -144,7 +144,7 @@ function startDreamIconManager() {
   let reconnectTimer = 0;
   const connect = () => {
     eventSource?.close();
-    eventSource = new EventSource("/meow-memory/dream-events");
+    eventSource = new EventSource("/meow-memory-next/dream-events");
     eventSource.addEventListener("dream", (raw) => {
       try {
         const data = JSON.parse(raw.data);

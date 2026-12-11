@@ -1,5 +1,5 @@
 /**
- * meow-memory v2 — 按窗口空闲整理（dream）。
+ * meow-memory-next v2 — 按窗口空闲整理（dream）。
  *
  * 用户拍板（2026-08-15 原始设计 + 2026-08-19 改版）：
  * - 每个 session 窗口由它自己的主 agent 整理：只发本窗口（source_session）建立的
@@ -40,6 +40,7 @@ import { fillTemplate, keyedValue, resolveSlotText } from './prompt-loader.js'
 import { readSeen, readWritten } from './inject.js'
 import { workspaceOf } from './tools.js'
 import { DEFAULT_RULES_REVIEW_DAYS } from './defaults.js'
+import { dshHomeDir } from './home-dir.js'
 import { PLUGIN_SOURCE } from './source.js'
 
 // ── 执行体（steer，主窗口） ─────────────────────────────────────────────────
@@ -50,7 +51,7 @@ import { PLUGIN_SOURCE } from './source.js'
 // 换模型需求由 agent/request waterfall 承接（index.ts：插件轮请求覆盖模型）。
 
 /** dream 消息识别标记（turn-stopping 推进判定用）。 */
-export const DREAM_MARKER = '[meow-memory-dream]'
+export const DREAM_MARKER = '[meow-memory-next-dream]'
 
 /** 会话短 id：剥掉 "session-" 前缀再取前 8 位（日志/落库展示用，可辨识窗口）。 */
 export function shortSessionId(sid: string): string {
@@ -75,12 +76,112 @@ export interface DreamGroup {
   rows: MemoryRow[]
 }
 
-/** 一轮 = 一种记忆类型（原子 / topic / 项目总结）。 */
+/** 一轮 = 一种记忆类型（原子 / topic / 项目总结 / 技能沉淀）。 */
 export interface DreamRound {
-  kind: 'atomic' | 'topic' | 'project-summary'
+  kind: 'atomic' | 'topic' | 'project-summary' | 'evolve'
   groups: DreamGroup[]
   /** 仅 project-summary 轮：本窗口涉及的项目名清单（AI 逐个调 memory_project 复查）。 */
   projects?: string[]
+  /** 仅 evolve 轮：待沉淀的技能候选（dream 启动时 listSkillCandidates('pending') 的前 20 条）。 */
+  candidates?: SkillCandidateLite[]
+  /** 仅 evolve 轮：本窗口 lesson 的摘要素材（正文已截断——整份轮次计划要落 dream_meta）。 */
+  lessons?: LessonHint[]
+  /** 仅 evolve 轮：写入根目录与本轮上限。随计划快照一起冻结：dream 进行中改配置
+   *  不该让「提示词里的路径」和「收尾核对的路径」漂移。 */
+  target?: { skillsDir: string; maxPerRound: number }
+}
+
+/** 技能候选的最小视图（db.listSkillCandidates 的投影；只留提示词用得上的字段）。 */
+export interface SkillCandidateLite {
+  id: string
+  name: string
+  summary: string
+  created_at: number
+}
+
+/** 进化轮素材：lesson 的短视图。正文必须截断——plan 快照超 20KB 会被 pruneMeta 删掉，
+ *  届时 advanceDream 只能重算轮次，那一轮候选就不再是模型看过的那些了。 */
+export interface LessonHint {
+  id: string
+  content: string
+  keywords: string[]
+}
+
+/** 进化轮配置（config.evolve）。zod schema 在 index.ts，本文件只做容错读：
+ *  字段缺失/类型不对一律回落默认，绝不让一次配置错误挡住整个 dream。 */
+export interface DreamEvolveConfig {
+  enabled: boolean
+  maxPerRound: number
+  skillsDir: string
+}
+
+/** 单次 dream 的进化轮最多写几个 skill（默认 2）。上限 5 是防手滑一次糊满 skills/。 */
+export const DEFAULT_EVOLVE_MAX_PER_ROUND = 2
+/** 每轮最多看多少个候选：太多会把提示词撑爆，太少候选池会饿死。 */
+export const EVOLVE_CANDIDATE_LIMIT = 20
+/** 进化轮最多带多少条 lesson 素材（快照体积约束）。 */
+const EVOLVE_LESSON_LIMIT = 12
+/** 单条 lesson 在素材里的正文上限（字符）；完整内容模型可 memory_read 补。 */
+const EVOLVE_LESSON_CHARS = 400
+
+/** config.evolve 的容错解析（默认值的唯一来源）。 */
+export function resolveEvolveConfig(raw?: unknown): DreamEvolveConfig {
+  const o = (raw !== null && typeof raw === 'object' ? raw : {}) as { enabled?: unknown; maxPerRound?: unknown; skillsDir?: unknown }
+  const enabled = typeof o.enabled === 'boolean' ? o.enabled : true
+  const rawMax = typeof o.maxPerRound === 'number' && Number.isFinite(o.maxPerRound) ? Math.floor(o.maxPerRound) : DEFAULT_EVOLVE_MAX_PER_ROUND
+  const maxPerRound = Math.min(5, Math.max(1, rawMax))
+  // 技能根跟着 DSH home 走（$DSH_HOME 或 ~/.dsh）：DSH 只从 skills/ 下加载技能，
+  // 写进 meow-memory-next 自己的 homeDir(~/.meow-memory-next) 等于写了个没人认的孤儿文件。
+  const dir = typeof o.skillsDir === 'string' && o.skillsDir.trim().length > 0 ? o.skillsDir.trim() : join(dshHomeDir(), 'skills')
+  return { enabled, maxPerRound, skillsDir: dir }
+}
+
+/** 候选名 → 目录名。保留中文（文件系统合法、skill name 也认），只清掉路径分隔符、
+ *  Windows 非法字符与空白。空结果回落定名——绝不能算出空串，那会把 SKILL.md 写到 skills/ 根上。 */
+export function skillSlug(name: string): string {
+  const s = name.trim().toLowerCase()
+    .replace(/[\\/:*?"<>|]+/g, '-')
+    .replace(/\s+/g, '-')
+    .replace(/-{2,}/g, '-')
+    .replace(/^[-._]+|[-._]+$/g, '')
+  return s.length > 0 ? s.slice(0, 64) : 'untitled-skill'
+}
+
+/** db 侧技能候选方法的结构化视图：db.ts 由另一位工程师实现，本文件不 import 其内部类型；
+ *  方法缺失（老 build / 升级瞬间）时各调用点 try/catch 降级，dream 其余轮不受影响。 */
+interface SkillCandidateStore {
+  listSkillCandidates(status?: string, limit?: number): Array<{ id: string; name: string; summary: string; source_memory: string | null; session_id: string | null; status: string; created_at: number; decided_at: number | null }>
+  setSkillCandidateStatus(id: string, status: 'pending' | 'written' | 'rejected'): boolean
+}
+
+function skillStore(db: ReturnType<typeof getDb>): SkillCandidateStore {
+  return db as unknown as SkillCandidateStore
+}
+
+/** 待沉淀候选（读失败=当作没有：进化轮是增量功能，缺它不能拖累前三轮）。 */
+function listPendingCandidates(db: ReturnType<typeof getDb>): SkillCandidateLite[] {
+  try {
+    return skillStore(db)
+      .listSkillCandidates('pending', EVOLVE_CANDIDATE_LIMIT)
+      .slice(0, EVOLVE_CANDIDATE_LIMIT)
+      .map((c) => ({ id: String(c.id), name: String(c.name ?? ''), summary: String(c.summary ?? ''), created_at: c.created_at }))
+      .filter((c) => c.id.length > 0 && c.name.length > 0)
+  } catch {
+    return []
+  }
+}
+
+/** 进化轮素材：本窗口的 lesson（原子轮清单已按窗口范围筛过，这里只做投影 + 截断）。 */
+function lessonsInScope(atomic: MemoryRow[]): LessonHint[] {
+  return atomic
+    .filter((r) => r.level === 'lesson')
+    .sort((a, b) => b.updated_at - a.updated_at)
+    .slice(0, EVOLVE_LESSON_LIMIT)
+    .map((r) => ({
+      id: r.id,
+      content: r.content.replace(/\s+/g, ' ').trim().slice(0, EVOLVE_LESSON_CHARS),
+      keywords: (r.keywords ?? []).filter((k): k is string => typeof k === 'string' && k.length > 0),
+    }))
 }
 
 /** 绝对时间戳（UTC 分钟级，与封存时间戳一致）。 */
@@ -123,8 +224,9 @@ export function collectDreamRounds(
   db: ReturnType<typeof getDb>,
   sessionId: string,
   workspace: string,
-  dir = '.dsh-meow',
+  dir = '.meow-memory-next',
   rulesReviewDays: number = DEFAULT_RULES_REVIEW_DAYS,
+  evolve?: unknown,
 ): DreamRound[] {
   // 清单范围 = 本窗口建立（source_session）∪ 注入/检索/查阅（seen）∪ 写过（written，
   // v0.23.0——经 memory_project 全景看到条目后 update 它，不落任何旧痕迹（全景刻意不标记），
@@ -150,6 +252,22 @@ export function collectDreamRounds(
   const projects = new Set<string>()
   for (const r of [...atomic, ...topic]) for (const p of projectList(r.project)) projects.add(p)
   if (projects.size > 0) rounds.push({ kind: 'project-summary', groups: [], projects: [...projects].sort() })
+  // 第 4 轮=技能沉淀（0.34.0）：把反思攒下的 pending 候选真的写成 skill 文件。
+  // 没有候选就不发这一轮——进化轮的全部产出都以「候选 id + 落盘路径」为载体，
+  // 空轮只能空转烧一轮 token（topic 轮敢空发是因为它还能总结对话史，这里没素材）。
+  const evo = resolveEvolveConfig(evolve)
+  if (evo.enabled) {
+    const candidates = listPendingCandidates(db)
+    if (candidates.length > 0) {
+      rounds.push({
+        kind: 'evolve',
+        groups: [],
+        candidates,
+        lessons: lessonsInScope(atomic),
+        target: { skillsDir: evo.skillsDir, maxPerRound: evo.maxPerRound },
+      })
+    }
+  }
   return rounds
 }
 
@@ -199,6 +317,30 @@ export function buildDreamMessage(
   if (round.kind === 'project-summary') {
     // 项目总结轮：不带条目列表——AI 自己逐个调 memory_project 看当前项目描述（用户拍板 2026-08-22）。
     lines.push(...resolveSlotText('dream-project-summary', { projects: (round.projects ?? []).join('、'), groupMarker }).split('\n'))
+  } else if (round.kind === 'evolve') {
+    // 进化轮：候选 + 本窗口 lesson + 确切落盘路径。路径必须由代码算好写进提示词——
+    // 收尾是按「这条候选的 SKILL.md 是否存在」反判 written/rejected 的，两边只要有一处
+    // 算法不同（模型自己拼 slug），就会把写成功的判成没写。skillSlug 是唯一实现。
+    const target = round.target ?? { skillsDir: join(dshHomeDir(), 'skills'), maxPerRound: DEFAULT_EVOLVE_MAX_PER_ROUND }
+    const kwLabel = lbl('dream.row.keywordsLabel')
+    const noneLabel = lbl('dream.row.none')
+    const candidates = (round.candidates ?? []).length === 0
+      ? `\n${noneLabel}`
+      : (round.candidates ?? [])
+        .map((c) => `- [id=${c.id}] 《${c.name}》 ${formatTime(c.created_at)}\n  ${c.summary.replace(/\s+/g, ' ').trim()}\n  path: ${join(target.skillsDir, skillSlug(c.name), 'SKILL.md')}`)
+        .join('\n')
+    const lessons = (round.lessons ?? []).length === 0
+      ? lbl('dream.evolve.noLessons')
+      : (round.lessons ?? [])
+        .map((l) => `- [${l.id}] ${l.content}\n  ${kwLabel} ${l.keywords.length > 0 ? l.keywords.join(', ') : noneLabel}`)
+        .join('\n')
+    lines.push(...resolveSlotText('dream-evolve', {
+      candidates,
+      lessons,
+      skillsDir: target.skillsDir,
+      max: String(target.maxPerRound),
+      groupMarker,
+    }).split('\n'))
   } else {
     const kwLabel = lbl('dream.row.keywordsLabel')
     const noneLabel = lbl('dream.row.none')
@@ -303,7 +445,7 @@ function safeSteer(agent: unknown, msg: unknown, workspace: string, dir: string,
   } catch (error: unknown) {
     const text = error instanceof Error ? error.message : String(error)
     dreamLog(workspace, dir, `${tag} steer-failed err=${text}`)
-    console.warn(`[meow-memory] ${tag}: agent.steer failed, dream skipped (${text})`)
+    console.warn(`[meow-memory-next] ${tag}: agent.steer failed, dream skipped (${text})`)
     return false
   }
 }
@@ -346,7 +488,7 @@ export function sendMemoryTurn(agent: unknown, msg: unknown, workspace: string, 
   } catch (error: unknown) {
     const text = error instanceof Error ? error.message : String(error)
     dreamLog(workspace, dir, `${tag} followup-failed err=${text}`)
-    console.warn(`[meow-memory] ${tag}: agent.followup failed, memory task skipped (${text})`)
+    console.warn(`[meow-memory-next] ${tag}: agent.followup failed, memory task skipped (${text})`)
     return false
   }
 }
@@ -395,11 +537,11 @@ export function disposeDreamHeartbeats(): void {
   for (const sid of [...dreamHeartbeats.keys()]) stopDreamHeartbeat(sid)
 }
 
-export function startWindowDream(ctx: Context, agent: { session?: { header?: { id?: string } } }, workspace: string, dir = '.dsh-meow', onDreamState?: DreamStateCallback, rulesReviewDays: number = DEFAULT_RULES_REVIEW_DAYS): boolean {
+export function startWindowDream(ctx: Context, agent: { session?: { header?: { id?: string } } }, workspace: string, dir = '.meow-memory-next', onDreamState?: DreamStateCallback, rulesReviewDays: number = DEFAULT_RULES_REVIEW_DAYS, evolve?: unknown): boolean {
   const sessionId = agent.session?.header?.id
   if (!sessionId) return false
   const db = getDb(workspace, dir)
-  const rounds = collectDreamRounds(db, sessionId, workspace, dir, rulesReviewDays)
+  const rounds = collectDreamRounds(db, sessionId, workspace, dir, rulesReviewDays, evolve)
   if (rounds.length === 0) {
     // 无本窗口记忆（建立的 ∪ 提取过的都无）：也推进 last_dream_time（= 本窗口无可整理），避免 need=true 恒成立、每轮空扫到 24h
     db.finishDream(sessionId, Date.now())
@@ -436,7 +578,7 @@ export function startWindowDream(ctx: Context, agent: { session?: { header?: { i
  * 多组不分轮——只有第 0 组经 sendMemoryTurn 另起 turn，整个 dream 任务一个
  * turn、一根折叠横条）；steer 失败同旧行为：租约 30min 过期自愈兜底。
  */
-export function advanceDream(agent: unknown, dir = '.dsh-meow', onDreamState?: DreamStateCallback, rulesReviewDays: number = DEFAULT_RULES_REVIEW_DAYS): void {
+export function advanceDream(agent: unknown, dir = '.meow-memory-next', onDreamState?: DreamStateCallback, rulesReviewDays: number = DEFAULT_RULES_REVIEW_DAYS, evolve?: unknown): void {
   const sessionId = (agent as { session?: { header?: { id?: string } } })?.session?.header?.id
   const ws = (agent as { session?: { header?: { cwd?: string } } })?.session?.header?.cwd
   if (typeof sessionId !== 'string' || typeof ws !== 'string' || ws.length === 0) return
@@ -460,7 +602,7 @@ export function advanceDream(agent: unknown, dir = '.dsh-meow', onDreamState?: D
   const storedPlan = db.getDreamMeta(`dreamplan:${sessionId}`)
   const rounds: DreamRound[] = storedPlan !== undefined
     ? JSON.parse(storedPlan) as DreamRound[]
-    : collectDreamRounds(db, sessionId, ws, dir, rulesReviewDays)
+    : collectDreamRounds(db, sessionId, ws, dir, rulesReviewDays, evolve)
   const nextIdx = lease.group_idx + 1
   if (nextIdx < rounds.length) {
     // CAS 推进：多实例同收 turn-stopping 时只有一个成功，其余跳过
@@ -473,8 +615,74 @@ export function advanceDream(agent: unknown, dir = '.dsh-meow', onDreamState?: D
     }
     return
   }
-  // 最后一轮完成 → 收尾
+  // 最后一轮完成 → 收尾。
+  // 进化轮必须先对候选落状态再收尾：收尾会清租约，下一次 turn-stopping 就找不到这一轮了。
+  // 只用快照里的轮次判定——重算出来的候选未必是模型看过的那批，冤枉标 rejected 会把
+  // 好候选永久判死（候选重建成本不低：要等下一轮反思再攒）。
+  const lastRound = rounds[rounds.length - 1]
+  if (storedPlan !== undefined && lastRound?.kind === 'evolve') {
+    try {
+      const r = reconcileEvolveRound(db, lastRound)
+      db.logDream(`evolve: written=${r.written} rejected=${r.rejected} kept=${r.kept}`, { written: r.written, rejected: r.rejected, kept: r.kept })
+      dreamLog(ws, dir, `evolve written=${r.written} rejected=${r.rejected} kept=${r.kept}`)
+    } catch (e) {
+      dreamLog(ws, dir, `evolve reconcile error: ${String(e)}`)
+    }
+  }
   finalizeDream(db, sessionId, ws, dir, lease.T, 'done', rounds.length, onDreamState)
+}
+
+/** 进化轮收尾：按「这条候选的 SKILL.md 是否真的存在」反判候选状态。
+ *  为什么不信模型自述：它可能只说不写、写到别的路径、或者干脆跳过了这一轮；
+ *  只有文件系统的存在性是本插件能核实的证据（也是 skill 能不能被加载的唯一条件）。
+ *  判定规则：
+ *  - 有文件 → written（文件已在，就是真产出，不再看本轮上限）；
+ *  - 没文件、且本轮写入额度还没用满 → rejected（模型看过它，选择不写）；
+ *  - 没文件、但额度已用满 → 留 pending：这多半是「轮到了却超编」，不能冤枉成不值得。
+ *  只在计划快照可用时调用：重算出来的轮次候选可能不是模型看过的那些。 */
+export function reconcileEvolveRound(db: ReturnType<typeof getDb>, round: DreamRound): { written: number; rejected: number; kept: number } {
+  const candidates = round.candidates ?? []
+  if (candidates.length === 0) return { written: 0, rejected: 0, kept: 0 }
+  const target = round.target ?? { skillsDir: join(dshHomeDir(), 'skills'), maxPerRound: DEFAULT_EVOLVE_MAX_PER_ROUND }
+  const store = skillStore(db)
+  let written = 0
+  let rejected = 0
+  let kept = 0
+  // 先数「本轮真的落盘了几个」，再判谁该被拒。为什么不能边判边累加：候选按
+  // created_at 倒序排，模型写的那条可能排在最后，额度在它之前一直是空的 →
+  // 排在前面的候选全被当成「看过但不值得」，把「其实排队等下次」冤枉成判死。
+  const producedFlags = candidates.map((c) => {
+    try {
+      return existsSync(join(target.skillsDir, skillSlug(c.name), 'SKILL.md'))
+    } catch {
+      return false // 路径不可读（权限/盘符异常）：当没写，留给下一次 dream
+    }
+  })
+  const producedTotal = producedFlags.filter(Boolean).length
+  for (let i = 0; i < candidates.length; i++) {
+    const c = candidates[i]
+    const produced = producedFlags[i] === true
+    if (produced) {
+      written++
+      try {
+        store.setSkillCandidateStatus(c.id, 'written')
+      } catch {
+        /* 状态写失败：文件已在，下次收尾会再判一次（幂等） */
+      }
+      continue
+    }
+    if (producedTotal >= target.maxPerRound) {
+      kept++
+      continue
+    }
+    try {
+      if (store.setSkillCandidateStatus(c.id, 'rejected')) rejected++
+      else kept++
+    } catch {
+      kept++ // db 方法缺失/写失败：留 pending，别把候选判死
+    }
+  }
+  return { written, rejected, kept }
 }
 
 /** 收尾：封存全部条目（updated_at=T）+ 清租约 + 记 last_dream_time。失败不阻塞（日志兜底）。 */
@@ -498,7 +706,7 @@ function finalizeDream(db: ReturnType<typeof getDb>, sessionId: string, workspac
 
 /** dream 轮被用户停止（aborted/interrupted）：立即收尾，不再推进下一组。
  *  与旧 currentDream 不同——这里没有会卡死的内存态，收尾后 DB 租约即清。 */
-export function abortDream(agent: unknown, dir = '.dsh-meow', onDreamState?: DreamStateCallback): void {
+export function abortDream(agent: unknown, dir = '.meow-memory-next', onDreamState?: DreamStateCallback): void {
   const sessionId = (agent as { session?: { header?: { id?: string } } })?.session?.header?.id
   const ws = (agent as { session?: { header?: { cwd?: string } } })?.session?.header?.cwd
   if (typeof sessionId !== 'string' || typeof ws !== 'string' || ws.length === 0) return
@@ -510,7 +718,7 @@ export function abortDream(agent: unknown, dir = '.dsh-meow', onDreamState?: Dre
 
 // ── 工具：memory_dream（手动触发本窗口 dream） ─────────────────────────────
 
-export function dreamTool(ctx: Context, dir = '.dsh-meow', onDreamState?: DreamStateCallback, rulesReviewDays: number | (() => number) = DEFAULT_RULES_REVIEW_DAYS, workspaceDisabled?: (ws: string) => boolean, memoryUntrusted?: (ws: string) => boolean): ToolDefinition {
+export function dreamTool(ctx: Context, dir = '.meow-memory-next', onDreamState?: DreamStateCallback, rulesReviewDays: number | (() => number) = DEFAULT_RULES_REVIEW_DAYS, workspaceDisabled?: (ws: string) => boolean, memoryUntrusted?: (ws: string) => boolean, evolve?: unknown): ToolDefinition {
   return {
     name: 'memory_dream',
     description: keyedValue('tools', 'memory_dream.description'),
@@ -550,9 +758,11 @@ export function dreamTool(ctx: Context, dir = '.dsh-meow', onDreamState?: DreamS
       // 工作区停用（#28 硬开关）：手动触发也不放行（写了也进不去，白烧 token）。
       if (workspaceDisabled?.(workspace) === true) return { ok: false, note: '该工作区已停用记忆（disabledWorkspaces 名单）：dream 不可用。' }
       // 外部记忆库信任门（#64）：预置库未信任不整理（不读不写）。
-      if (memoryUntrusted?.(workspace) === true) return { ok: false, note: '此工作区自带未信任的外部记忆库（.dsh-meow 非本机创建）：dream 不可用。确认这是自己的项目，请让用户执行 /meow-trust。' }
+      if (memoryUntrusted?.(workspace) === true) return { ok: false, note: '此工作区自带未信任的外部记忆库（.meow-memory-next 非本机创建）：dream 不可用。确认这是自己的项目，请让用户执行 /meow-trust。' }
       const rrd = typeof rulesReviewDays === 'function' ? rulesReviewDays() : rulesReviewDays
-      const ok = startWindowDream(ctx, exec.agent, workspace, dir, onDreamState, rrd)
+      // evolve 双模式同 rulesReviewDays（活配置）：注册期可传 thunk，每次手动触发现读现用。
+      const evo = typeof evolve === 'function' ? (evolve as () => unknown)() : evolve
+      const ok = startWindowDream(ctx, exec.agent, workspace, dir, onDreamState, rrd, evo)
       if (ok) return { ok, note: '整理任务已在后台启动，会话流中的任务气泡会显示进度与完成状态。' }
       const sessionId = exec.agent.session?.header?.id
       const lease = typeof sessionId === 'string' ? getDb(workspace, dir).getDreamLease(sessionId) : null
@@ -593,7 +803,7 @@ export interface DreamCommandDefinition {
  * command-error 明确提示未启动原因，不会把 /dream 发给模型）。
  * 注册由 index.ts 负责（ctx.get('commands') 可选服务 + 就绪重试 + ctx.effect 清理）。
  */
-export function dreamCommandDefinition(ctx: Context, dir = '.dsh-meow', onDreamState?: DreamStateCallback, rulesReviewDays: number | (() => number) = DEFAULT_RULES_REVIEW_DAYS, workspaceDisabled?: (ws: string) => boolean, memoryUntrusted?: (ws: string) => boolean): DreamCommandDefinition {
+export function dreamCommandDefinition(ctx: Context, dir = '.meow-memory-next', onDreamState?: DreamStateCallback, rulesReviewDays: number | (() => number) = DEFAULT_RULES_REVIEW_DAYS, workspaceDisabled?: (ws: string) => boolean, memoryUntrusted?: (ws: string) => boolean, evolve?: unknown): DreamCommandDefinition {
   return {
     name: 'dream',
     description: '手动唤起一次记忆整理（dream）：逐轮回顾本窗口建立/提取过的跨会话记忆并封存。与 memory_dream 工具相同，手动触发不受峰时抑制。',
@@ -617,10 +827,11 @@ export function dreamCommandDefinition(ctx: Context, dir = '.dsh-meow', onDreamS
       }
       // 外部记忆库信任门（#64）：预置库未信任不整理（不读不写）。
       if (memoryUntrusted?.(workspace) === true) {
-        return { kind: 'error', text: '此工作区自带未信任的外部记忆库（.dsh-meow 非本机创建）：/dream 不可用。确认这是自己的项目，请先执行 /meow-trust。' }
+        return { kind: 'error', text: '此工作区自带未信任的外部记忆库（.meow-memory-next 非本机创建）：/dream 不可用。确认这是自己的项目，请先执行 /meow-trust。' }
       }
       const rrd = typeof rulesReviewDays === 'function' ? rulesReviewDays() : rulesReviewDays
-      const ok = startWindowDream(ctx, agent, workspace, dir, onDreamState, rrd)
+      const evo = typeof evolve === 'function' ? (evolve as () => unknown)() : evolve
+      const ok = startWindowDream(ctx, agent, workspace, dir, onDreamState, rrd, evo)
       if (ok) return { kind: 'success', text: '🧠 dream 已触发：整理任务已在后台运行，会话流中的任务气泡会显示进度与完成状态。' }
       const lease = getDb(workspace, dir).getDreamLease(header.id)
       return lease !== null
@@ -639,7 +850,7 @@ export function dreamCommandDefinition(ctx: Context, dir = '.dsh-meow', onDreamS
  *  留痕，不再无声）。
  *  @returns 封存（stamped）的条目数（释放路径返回 0；调用方如需区分「封存」与
  *  「释放」，看 windows.last_dream_time 是否被置上）。 */
-export function recoverInterruptedDream(db: ReturnType<typeof getDb>, sessionId: string, workspace: string, dir = '.dsh-meow'): number {
+export function recoverInterruptedDream(db: ReturnType<typeof getDb>, sessionId: string, workspace: string, dir = '.meow-memory-next'): number {
   const lease = db.getDreamLease(sessionId)
   const w = db.getWindow(sessionId)
   const T = lease ? lease.T : w && w.last_event_time > 0 ? w.last_event_time : Date.now()
@@ -652,7 +863,7 @@ export function recoverInterruptedDream(db: ReturnType<typeof getDb>, sessionId:
       return 0
     }
     dreamLog(workspace, dir, `dream recovered zero-progress session=${shortSessionId(sessionId)} fails=${fails} -> sealed (cap reached)`)
-    console.warn(`[meow-memory] dream 连续失败 ${fails} 次后中断（窗口 ${shortSessionId(sessionId)}），按封存收尾不再自动重试；该窗口正常对话产生新活动后可重新自动整理，或手动 /dream`)
+    console.warn(`[meow-memory-next] dream 连续失败 ${fails} 次后中断（窗口 ${shortSessionId(sessionId)}），按封存收尾不再自动重试；该窗口正常对话产生新活动后可重新自动整理，或手动 /dream`)
   }
   const stamped = db.stampDream(sessionId, T)
   db.finishDream(sessionId, Date.now())
@@ -673,7 +884,7 @@ export function recoverInterruptedDream(db: ReturnType<typeof getDb>, sessionId:
  *  语义：有租约 = 失败计数 +1 后释放（下个检查周期自动重试）；连续达 DREAM_MAX_ATTEMPTS
  *  封存止损（warn）。无租约（reflect 轮失败等）不动。
  *  @returns 'released'（已释放待重试）/ 'sealed'（达上限封存）/ 'none'（无租约，非 dream）。 */
-export function handleMemoryTurnFailure(db: ReturnType<typeof getDb>, sessionId: string, workspace: string, dir = '.dsh-meow'): 'released' | 'sealed' | 'none' {
+export function handleMemoryTurnFailure(db: ReturnType<typeof getDb>, sessionId: string, workspace: string, dir = '.meow-memory-next'): 'released' | 'sealed' | 'none' {
   stopDreamHeartbeat(sessionId) // 无害：无心跳时空操作；有则立刻退役（release 后 touch 必 changes=0）
   const lease = db.getDreamLease(sessionId)
   if (lease === null) return 'none'
@@ -682,7 +893,7 @@ export function handleMemoryTurnFailure(db: ReturnType<typeof getDb>, sessionId:
     const stamped = db.stampDream(sessionId, lease.T)
     db.finishDream(sessionId, Date.now())
     dreamLog(workspace, dir, `dream turn-failed cap sid=${shortSessionId(sessionId)} fails=${fails} -> sealed (stamped=${stamped})`)
-    console.warn(`[meow-memory] dream 轮连续失败 ${fails} 次（窗口 ${shortSessionId(sessionId)}），已封存不再自动重试；详见 dream-debug.log`)
+    console.warn(`[meow-memory-next] dream 轮连续失败 ${fails} 次（窗口 ${shortSessionId(sessionId)}），已封存不再自动重试；详见 dream-debug.log`)
     return 'sealed'
   }
   db.releaseDream(sessionId)
@@ -706,6 +917,10 @@ export interface DreamConfig {
   timeZone: string
   /** rules 防 churn：updated_at 距今超该天数的稳定准则不进 dream 第 1 轮清单（0=不过滤，默认 2）。 */
   rulesReviewDays: number
+  /** 进化轮（0.34.0）：是否把 pending 技能候选写成 skill 文件、每轮最多几个、写到哪个根。
+   *  字段可选——index.ts 的 zod schema 补上之前这里是 undefined，resolveEvolveConfig 回落
+   *  默认（开、2 个、$DSH_HOME/skills），所以配置没接上也不会让 dream 少跑一轮。 */
+  evolve?: { enabled?: boolean; maxPerRound?: number; skillsDir?: string }
 }
 
 /** rulesReviewDays 的单一默认来源（已抽到 defaults.ts，与 client 设置页「恢复默认」共用）：
@@ -957,7 +1172,7 @@ export async function resumeAndDream(ctx: Context, sessionId: string, workspace:
     if (!w || !windowNeedsDream(w)) return // 恢复期间超 24h / 已 dream 过
     if (Date.now() - w.last_event_time < cfg.idleMinutes * 60_000) return // 恢复期间窗口被碰，空闲不足
     if (db.getDreamLease(sessionId) !== null) return // 恢复期间别处已启动 dream
-    startWindowDream(ctx, agent as { session?: { header?: { id?: string } } }, workspace, dir, onDreamState, cfg.rulesReviewDays)
+    startWindowDream(ctx, agent as { session?: { header?: { id?: string } } }, workspace, dir, onDreamState, cfg.rulesReviewDays, cfg.evolve)
   } catch (error) {
     const msg = error instanceof Error ? error.message : String(error)
     // 'session not found' = 会话文件不在本实例 home（跨实例/已删除）：永久性失败，
@@ -972,7 +1187,18 @@ export async function resumeAndDream(ctx: Context, sessionId: string, workspace:
 /** dream 自动扫描单轮（scheduleDream 定时驱动；导出供测试直调）。
  *  峰时抑制/全局检查门在 scheduleDream 里，这里只做窗口遍历与启动。
  *  每轮最多 start 一个窗口（start 成功即返回，剩余下周期继续——清积压限速）。 */
-export function dreamSweepOnce(ctx: Context, cfg: DreamConfig, dir: string, windowIndex: Map<string, string>, onDreamState?: DreamStateCallback, workspaceDisabled?: (ws: string) => boolean): void {
+export function dreamSweepOnce(ctx: Context, cfg: DreamConfig, dir: string, windowIndex: Map<string, string>, onDreamState?: DreamStateCallback, workspaceDisabled?: (ws: string) => boolean, evolve?: unknown): void {
+  // 进化轮配置：外部传进来的优先（可以是 thunk = 活配置，设置页改完下个周期生效），
+  // 没传才退回 cfg.evolve（index.ts 老调用方式下是 undefined → 走默认值）。
+  // 每轮解析一次即可：sweep 周期本身就是 15min 级，不必按窗口重复读配置。
+  let evo: unknown = cfg.evolve
+  if (evolve !== undefined) {
+    try {
+      evo = typeof evolve === 'function' ? (evolve as () => unknown)() : evolve
+    } catch {
+      evo = cfg.evolve // 配置读取抛错：退回默认，绝不让它掀掉整轮 sweep
+    }
+  }
   // 已归档会话集合（registry 全局归档；服务不可用时跳过检查）
   const archived = new Set<string>()
   try {
@@ -1033,7 +1259,7 @@ export function dreamSweepOnce(ctx: Context, cfg: DreamConfig, dir: string, wind
       dreamLog(workspace, dir, `check skip-subagent sid=${shortSessionId(sessionId)}`)
       continue
     }
-    const started = startWindowDream(ctx, agent as never, workspace, dir, onDreamState, cfg.rulesReviewDays)
+    const started = startWindowDream(ctx, agent as never, workspace, dir, onDreamState, cfg.rulesReviewDays, evo)
     if (started) return // 一轮一个窗口
   }
 }
@@ -1044,7 +1270,7 @@ export function dreamSweepOnce(ctx: Context, cfg: DreamConfig, dir: string, wind
  *  定时器里的未捕获异常会终止整个 dsh 进程（插件不得杀宿主，2026-09-10 实测
  *  过一次：0.1.5 的 steer 抛错把进程带崩）。整体兜一层：单次检查失败只记日志，
  *  下个周期照常重试。各窗口/各步骤自身仍各自降级，这里只作最后一道保险。 */
-export function dreamSweepTick(ctx: Context, cfg: DreamConfig | (() => DreamConfig | undefined), dir: string, windowIndex: Map<string, string>, onDreamState?: DreamStateCallback, workspaceDisabled?: (ws: string) => boolean): void {
+export function dreamSweepTick(ctx: Context, cfg: DreamConfig | (() => DreamConfig | undefined) | undefined, dir: string, windowIndex: Map<string, string>, onDreamState?: DreamStateCallback, workspaceDisabled?: (ws: string) => boolean, evolve?: unknown): void {
   try {
     const c = typeof cfg === 'function' ? cfg() : cfg
     if (c === undefined || !c.enabled) return
@@ -1061,9 +1287,9 @@ export function dreamSweepTick(ctx: Context, cfg: DreamConfig | (() => DreamConf
     // 选中同一块库的同一条门记录。零交集的多实例本来无共享状态，无需共门。
     const gateWorkspaces = [...new Set(windowIndex.values())].sort()
     if (gateWorkspaces.length === 0 || !getDb(gateWorkspaces[0], dir).claimCheckGate(60_000)) return
-    dreamSweepOnce(ctx, c, dir, windowIndex, onDreamState, workspaceDisabled)
+    dreamSweepOnce(ctx, c, dir, windowIndex, onDreamState, workspaceDisabled, evolve)
   } catch (error: unknown) {
-    console.warn(`[meow-memory] dream sweep failed: ${error instanceof Error ? error.message : String(error)}`)
+    console.warn(`[meow-memory-next] dream sweep failed: ${error instanceof Error ? error.message : String(error)}`)
   }
 }
 
@@ -1075,7 +1301,7 @@ export function dreamSweepTick(ctx: Context, cfg: DreamConfig | (() => DreamConf
  *  自调度（issue #26）：checkMinutes 是活值——每 tick 现读现排下一轮（setInterval 的
  *  周期在启动时定型，改配置永远不生效）；cfg 支持对象（兼容旧调用/测试）或 getter
  *  （活配置）。enabled 状态转换打一行日志（静默跳过与没跑在日志里同形，去观测盲点）。 */
-export function scheduleDream(ctx: Context, cfg: DreamConfig | (() => DreamConfig | undefined), dir = '.dsh-meow', windowIndex: Map<string, string>, onDreamState?: DreamStateCallback, workspaceDisabled?: (ws: string) => boolean): () => void {
+export function scheduleDream(ctx: Context, cfg: DreamConfig | (() => DreamConfig | undefined), dir = '.meow-memory-next', windowIndex: Map<string, string>, onDreamState?: DreamStateCallback, workspaceDisabled?: (ws: string) => boolean, evolve?: unknown): () => void {
   const read = typeof cfg === 'function' ? cfg : (): DreamConfig => cfg
   const checkMinutesOf = (c: DreamConfig | undefined): number =>
     typeof c?.checkMinutes === 'number' && Number.isFinite(c.checkMinutes) && c.checkMinutes >= 1 ? c.checkMinutes : 15
@@ -1102,13 +1328,13 @@ export function scheduleDream(ctx: Context, cfg: DreamConfig | (() => DreamConfi
       c = read()
       if (c !== undefined && c.enabled !== lastEnabled) {
         lastEnabled = c.enabled
-        ctx.logger.info(`meow-memory: dream 调度器${c.enabled ? '启用' : '停用'}（配置热生效，issue #26）`)
+        ctx.logger.info(`meow-memory-next: dream 调度器${c.enabled ? '启用' : '停用'}（配置热生效，issue #26）`)
       }
       if (gapMs > checkMinutesOf(c) * 60_000 * 1.5 + 60_000) {
         deferred = true
-        ctx.logger.info(`meow-memory: dream 调度器检测到系统挂起 ${Math.round(gapMs / 60_000)} 分钟，本次跳过、5 分钟后再查`)
+        ctx.logger.info(`meow-memory-next: dream 调度器检测到系统挂起 ${Math.round(gapMs / 60_000)} 分钟，本次跳过、5 分钟后再查`)
       } else {
-        dreamSweepTick(ctx, c, dir, windowIndex, onDreamState, workspaceDisabled)
+        dreamSweepTick(ctx, c, dir, windowIndex, onDreamState, workspaceDisabled, evolve)
       }
     } finally {
       arm(deferred ? 5 : checkMinutesOf(c)) // read 抛错时 c=undefined → 按 15min 兜底重排，循环不断

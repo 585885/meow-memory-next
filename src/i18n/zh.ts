@@ -1,5 +1,5 @@
 /**
- * meow-memory — UI 文案中文包。
+ * meow-memory-next — UI 文案中文包。
  *
  * 与 en.ts 是同一批键（keys.ts 为准）：中文保留了外置前的原始硬编码文案，
  * 所以这次瘦身对中文用户是逐字不变的重构。`{name}` 占位符由 t() 填充。
@@ -51,11 +51,11 @@ export const zh: Record<UiKey, string> = {
   // ── 设置页 ────────────────────────────────────────────────────────────────
   'settings.title': '喵记忆',
   'settings.summary':
-    '跨会话记忆插件的全部设置。改动保存在 DSH 设置里（字段级，「恢复默认」= 回到插件出厂默认，不受 patch 装配基线影响）；生效需要热重载/重启 meow-memory 插件。',
+    '跨会话记忆插件的全部设置。改动保存在 DSH 设置里（字段级，「恢复默认」= 回到插件出厂默认，不受 patch 装配基线影响）；生效需要热重载/重启 meow-memory-next 插件。',
   'settings.loading': '喵记忆配置加载中…',
   'settings.unavailable': '当前连接不支持设置写入（仅本机回环连接可编辑）。',
   'settings.readonly': '当前连接为只读（设置写入仅限本机回环连接）。',
-  'settings.saved': '已保存 ✓ 热重载/重启 meow-memory 插件后生效',
+  'settings.saved': '已保存 ✓ 热重载/重启 meow-memory-next 插件后生效',
   'settings.badge.override': '已覆盖',
   'settings.badge.default': '默认',
   'settings.reset': '恢复默认',
@@ -71,6 +71,7 @@ export const zh: Record<UiKey, string> = {
   'settings.group.privacy': '隐私',
   'settings.group.delegate': '整理任务模型',
   'settings.group.dream': '空闲整理（dream）',
+  'settings.group.evolve': '自我进化（写 skill）',
   'settings.group.language': '语言',
   'settings.group.storage': '目录与迁移',
   'settings.field.enabled.label': '总开关',
@@ -118,6 +119,10 @@ export const zh: Record<UiKey, string> = {
   'settings.field.dream.timeZone.hint': '峰时窗口按此固定时区计算（与系统时钟无关）',
   'settings.field.dream.rulesReviewDays.label': '准则防 churn 天数',
   'settings.field.dream.rulesReviewDays.hint': 'updated_at 距今超该天数的稳定准则不进 dream 第 1 轮；0=不过滤',
+  'settings.field.evolve.enabled.label': '技能沉淀（dream 第 4 组）',
+  'settings.field.evolve.enabled.hint': '把反思攒下的可复用经验真的写成 skill 文件（<homeDir>/skills/<slug>/SKILL.md）；关闭后 dream 只跑前三组',
+  'settings.field.evolve.maxPerRound.label': '每轮最多沉淀几个',
+  'settings.field.evolve.maxPerRound.hint': '单次 dream 的进化轮最多写几个 skill 文件（0-10，默认 2）；写满后剩余候选留到下次',
   'settings.field.promptLang.label': 'prompt 与检索语言',
   'settings.field.promptLang.hint':
     "留空=默认 zh（未配置过的会话会收到一次首用引导）；'en'=内置英文语言包。界面语言与它无关——那由 DSH 的语言设置决定。语言必须与你说的话一致，否则关键词命中率下降",

@@ -122,7 +122,7 @@ const ctx = {
 settings.setUiLocaleForTest('zh')
 const dispose = settings.applySettingsPage(ctx)
 check('注册了一次 settings.section', registrations.length >= 1 && registrations[0].options.name === 'settings.section', String(registrations.length))
-check('注册参数 id/order 正确', registrations[0].options.id === 'meow-memory' && registrations[0].options.order === 35)
+check('注册参数 id/order 正确', registrations[0].options.id === 'meow-memory-next' && registrations[0].options.order === 35)
 check('label 是函数（官方契约：注册者本地化）', typeof registrations[0].options.label === 'function')
 check('zh 标签', registrations[0].options.label() === '喵记忆', registrations[0].options.label())
 check('渲染组件已挂上', typeof registrations[0].component === 'function')
@@ -186,7 +186,7 @@ check('zh 分组标题', page.includes('基础') && page.includes('空闲整理�
 check('zh 字段标签', page.includes('总开关') && page.includes('prompt 与检索语言'))
 check('zh 徽章', page.includes('已覆盖') && page.includes('默认'))
 check('zh 恢复默认按钮', page.includes('恢复默认'))
-check('zh 占位符（字面量原样）', page.includes('.dsh-meow'))
+check('zh 占位符（字面量原样）', page.includes('.meow-memory-next'))
 check('zh 占位符（i18n 键翻译）', page.includes('zh / en'))
 // 回归防线：promptLang 只选模型文案包，设置页不得宣称内置 pt-br（src/prompts/ 只有 zh + en）。
 check('zh 不宣称内置 pt-br 提示包', !page.some((s) => s.includes('内置巴西葡语')))
@@ -275,7 +275,7 @@ function makeFormStub() {
   const ctx = ctxWithGet({ settingsScope: { bind: (args) => { bindArgs.push(args); return bound } } }, slots)
   const disposeLeg = settings.applySettingsPage(ctx)
   check('0.1.6 腿（ctx.get）注册了设置页', registrations.length >= 1 && registrations[0].options.name === 'settings.section')
-  check('0.1.6 腿绑定 meow-memory 命名空间', bindArgs.length >= 1 && bindArgs[0].namespace === 'meow-memory', JSON.stringify(bindArgs))
+  check('0.1.6 腿绑定 meow-memory-next 命名空间', bindArgs.length >= 1 && bindArgs[0].namespace === 'meow-memory-next', JSON.stringify(bindArgs))
   check('0.1.6 腿 scope=bind 结果', registrations[registrations.length - 1].options.inject().scope === bound)
   disposeLeg()
 }
@@ -288,7 +288,7 @@ function makeFormStub() {
   const ctx = ctxWithGet({ configForms: { get: (id) => { getCalls.push(id); return form } } }, slots)
   const disposeLeg = settings.applySettingsPage(ctx)
   check('0.1.7 腿注册了设置页', registrations.length >= 1 && registrations[registrations.length - 1].options.name === 'settings.section')
-  check('0.1.7 腿以命名空间取表单', getCalls.includes('meow-memory'), JSON.stringify(getCalls))
+  check('0.1.7 腿以命名空间取表单', getCalls.includes('meow-memory-next'), JSON.stringify(getCalls))
   check('0.1.7 腿 scope=configForms 表单', registrations[registrations.length - 1].options.inject().scope === form)
   const page = texts(settings.MemorySettingsSection({ scope: form }))
   check('0.1.7 形状快照可渲染（标题在场）', page.includes('Meow memory') || page.includes('喵记忆'))
@@ -355,9 +355,9 @@ function renderWithHomeDir(snapshotValue, base) {
 
 const PRESETS_BASE = {
   homeDirPresets: {
-    default: String.raw`C:\Users\meow\.dsh-meow`,
-    'dsh-storage': String.raw`C:\dsh\storages\meow-memory`,
-    'plugin-root': String.raw`C:\plugins\meow-memory\storage`,
+    default: String.raw`C:\Users\meow\.meow-memory-next`,
+    'dsh-storage': String.raw`C:\dsh\storages\meow-memory-next`,
+    'plugin-root': String.raw`C:\plugins\meow-memory-next\storage`,
   },
 }
 
@@ -370,7 +370,7 @@ settings.setUiLocaleForTest('zh')
   const radios = collectRadios(tree)
   check('homeDir: 渲染四个 radio', radios.length === 4, String(radios.length))
   check('homeDir: 缺省=default 选中', radios[0] !== undefined && radios[0].checked === true && radios.slice(1).every((r) => !r.checked))
-  check('homeDir: 三预设显示实际落点', page.some((s) => s.includes(String.raw`C:\dsh\storages\meow-memory`)) && page.some((s) => s.includes(String.raw`C:\plugins\meow-memory\storage`)))
+  check('homeDir: 三预设显示实际落点', page.some((s) => s.includes(String.raw`C:\dsh\storages\meow-memory-next`)) && page.some((s) => s.includes(String.raw`C:\plugins\meow-memory-next\storage`)))
   check('homeDir: 自定义选项存在', page.includes('自定义路径'))
   check('homeDir: hint 带多实例提醒', page.some((s) => s.includes('多个 dsh 实例')))
   // 布局结构：每个预设的实际路径是独立次行节点（等宽小字类），不是挤在名称行里

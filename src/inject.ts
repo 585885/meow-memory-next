@@ -1,11 +1,11 @@
 /**
- * meow-memory v2 — 会话开头注入。
+ * meow-memory-next v2 — 会话开头注入。
  *
  * 结构（用户拍板）：soul/user 全量 + 记忆导引（project/topic 标题列表，
  * 正文模型自取）+ 第一条用户消息关键词命中 fact/lesson 短条目自动注入。
  * 无每轮注入——模型自己用 memory_search 深挖。
  *
- * 去重：.dsh-meow/sessions/<sessionId>.json 记录本会话注入过的 memory id，
+ * 去重：.meow-memory-next/sessions/<sessionId>.json 记录本会话注入过的 memory id，
  * 已注入不重复。
  */
 
@@ -29,7 +29,7 @@ export interface InjectOptions {
 
 const DEFAULT_OPTS: InjectOptions = { hitTopK: 2, titleMax: 40, profileMax: 0 }
 
-export function sessionsFile(workspace: string, sessionId: string, dir = '.dsh-meow'): string {
+export function sessionsFile(workspace: string, sessionId: string, dir = '.meow-memory-next'): string {
   // 会话 id 可能含 Windows 文件名非法字符（#56：飞书桥 lark-link:dm:…:0 的冒号）——
   // 读写全部 ENOENT。非安全字符做百分号编码：确定性（跨重启同 id 同文件）、无碰撞
   // （% 编码与原字符不重叠）、安全字符原样（既有会话文件不失效）。
@@ -100,12 +100,12 @@ function writeSeenFile(workspace: string, sessionId: string, seen: SessionSeen, 
 }
 
 /** 读本会话已注入 id 列表（文件不存在返回空数组）。 */
-export function readInjected(workspace: string, sessionId: string, dir = '.dsh-meow'): string[] {
+export function readInjected(workspace: string, sessionId: string, dir = '.meow-memory-next'): string[] {
   return readSeenFile(workspace, sessionId, dir).injected
 }
 
 /** 追加写入已注入 id。 */
-export function markInjected(workspace: string, sessionId: string, ids: string[], dir = '.dsh-meow'): void {
+export function markInjected(workspace: string, sessionId: string, ids: string[], dir = '.meow-memory-next'): void {
   if (ids.length === 0) return
   const seen = readSeenFile(workspace, sessionId, dir)
   const set = new Set(seen.injected)
@@ -115,13 +115,13 @@ export function markInjected(workspace: string, sessionId: string, ids: string[]
 }
 
 /** 本会话全部"已见" id（注入 + 检索 + 查阅），dream 第一轮清单范围 + 检索排除用。 */
-export function readSeen(workspace: string, sessionId: string, dir = '.dsh-meow'): Set<string> {
+export function readSeen(workspace: string, sessionId: string, dir = '.meow-memory-next'): Set<string> {
   const s = readSeenFile(workspace, sessionId, dir)
   return new Set([...s.injected, ...s.searched, ...s.accessed])
 }
 
 /** 追加已检索返回的 id（memory_search / memory_find_similar 命中后调用）。 */
-export function markSearched(workspace: string, sessionId: string, ids: string[], dir = '.dsh-meow'): void {
+export function markSearched(workspace: string, sessionId: string, ids: string[], dir = '.meow-memory-next'): void {
   if (ids.length === 0) return
   const seen = readSeenFile(workspace, sessionId, dir)
   const set = new Set(seen.searched)
@@ -132,7 +132,7 @@ export function markSearched(workspace: string, sessionId: string, ids: string[]
 
 /** 追加 memory_read 读过的 id（v0.17.0）：dream 第一轮"查阅过"源。
  *  只由 memory_read 单条读取触发；memory_project 全景不标记（第三轮项目总结专门复查）。 */
-export function markAccessed(workspace: string, sessionId: string, ids: string[], dir = '.dsh-meow'): void {
+export function markAccessed(workspace: string, sessionId: string, ids: string[], dir = '.meow-memory-next'): void {
   if (ids.length === 0) return
   const seen = readSeenFile(workspace, sessionId, dir)
   const set = new Set(seen.accessed)
@@ -144,7 +144,7 @@ export function markAccessed(workspace: string, sessionId: string, ids: string[]
 /** 追加本会话写工具落库过的 id（v0.23.0）：memory_remember（新建/合并）与
  *  memory_update（实际写入）成功后调用。重复写入移到末尾（最近优先），
  *  超过 MAX_REINJECT_WRITTEN 淘汰最旧的。 */
-export function markWritten(workspace: string, sessionId: string, ids: string[], dir = '.dsh-meow'): void {
+export function markWritten(workspace: string, sessionId: string, ids: string[], dir = '.meow-memory-next'): void {
   if (ids.length === 0) return
   const seen = readSeenFile(workspace, sessionId, dir)
   const ordered = seen.written.filter((id) => !ids.includes(id))
@@ -154,14 +154,14 @@ export function markWritten(workspace: string, sessionId: string, ids: string[],
 }
 
 /** 读本会话写过的记忆 id 清单（压缩重注入第三块 + dream 第一轮清单用）。 */
-export function readWritten(workspace: string, sessionId: string, dir = '.dsh-meow'): string[] {
+export function readWritten(workspace: string, sessionId: string, dir = '.meow-memory-next'): string[] {
   return readSeenFile(workspace, sessionId, dir).written
 }
 
 /** 记录 memory_project 查阅过的项目（v0.21.0）：压缩重注入清单。
  *  全局标记（isGlobalProject，语言感知）/空串跳过；多项目参数按逗号拆开逐个记；
  *  重复查询移到末尾（最近优先）；超过 MAX_REINJECT_PROJECTS 淘汰最旧的。 */
-export function markProjectQueried(workspace: string, sessionId: string, project: string, dir = '.dsh-meow'): void {
+export function markProjectQueried(workspace: string, sessionId: string, project: string, dir = '.meow-memory-next'): void {
   const names = project.split(',').map((p) => p.trim()).filter((p) => p.length > 0 && !isGlobalProject(p))
   if (names.length === 0) return
   const seen = readSeenFile(workspace, sessionId, dir)
@@ -172,13 +172,13 @@ export function markProjectQueried(workspace: string, sessionId: string, project
 }
 
 /** 读本会话查阅过的项目清单（压缩重注入用；文件不存在返回空数组）。 */
-export function readProjectQueried(workspace: string, sessionId: string, dir = '.dsh-meow'): string[] {
+export function readProjectQueried(workspace: string, sessionId: string, dir = '.meow-memory-next'): string[] {
   return readSeenFile(workspace, sessionId, dir).projectsQueried
 }
 
 /** 压缩成功落地后置位（compaction/end 无 error 时调用）：下一个含真实用户消息的
  *  pre-step 注入压缩重注入块。 */
-export function markReinjectPending(workspace: string, sessionId: string, dir = '.dsh-meow'): void {
+export function markReinjectPending(workspace: string, sessionId: string, dir = '.meow-memory-next'): void {
   const seen = readSeenFile(workspace, sessionId, dir)
   if (seen.reinjectPending) return
   seen.reinjectPending = true
@@ -186,7 +186,7 @@ export function markReinjectPending(workspace: string, sessionId: string, dir = 
 }
 
 /** 清除重注入待办（重注入块注入完成后调用；幂等）。 */
-export function clearReinjectPending(workspace: string, sessionId: string, dir = '.dsh-meow'): void {
+export function clearReinjectPending(workspace: string, sessionId: string, dir = '.meow-memory-next'): void {
   const seen = readSeenFile(workspace, sessionId, dir)
   if (!seen.reinjectPending) return
   seen.reinjectPending = false
@@ -194,7 +194,7 @@ export function clearReinjectPending(workspace: string, sessionId: string, dir =
 }
 
 /** 读重注入待办标记。 */
-export function isReinjectPending(workspace: string, sessionId: string, dir = '.dsh-meow'): boolean {
+export function isReinjectPending(workspace: string, sessionId: string, dir = '.meow-memory-next'): boolean {
   return readSeenFile(workspace, sessionId, dir).reinjectPending
 }
 
@@ -204,7 +204,7 @@ export function isReinjectPending(workspace: string, sessionId: string, dir = '.
  *  清掉纯丢信息——长窗口压缩前读过的条目恰恰最该被 dream 复查。
  *  当前 project 锚定保留（与可见性无关）；projectsQueried/written/reinjectPending 保留
  *  （它们正是压缩重注入的数据源，见 buildReinjection）。 */
-export function releaseSeen(workspace: string, sessionId: string, dir = '.dsh-meow'): void {
+export function releaseSeen(workspace: string, sessionId: string, dir = '.meow-memory-next'): void {
   const seen = readSeenFile(workspace, sessionId, dir)
   seen.injected = []
   seen.searched = []
@@ -212,15 +212,23 @@ export function releaseSeen(workspace: string, sessionId: string, dir = '.dsh-me
 }
 
 /** 读当前 project 锚定（最近一次带 project 参数的 memory 工具调用）；未锚定返回 null。 */
-export function getCurrentProject(workspace: string, sessionId: string, dir = '.dsh-meow'): string | null {
+export function getCurrentProject(workspace: string, sessionId: string, dir = '.meow-memory-next'): string | null {
   return readSeenFile(workspace, sessionId, dir).currentProject
 }
 
 /** 锚定当前 project：memory 工具调用带 project 参数时更新会话状态（命中检索用它，免扫历史）。 */
-export function setCurrentProject(workspace: string, sessionId: string, project: string, dir = '.dsh-meow'): void {
+export function setCurrentProject(workspace: string, sessionId: string, project: string, dir = '.meow-memory-next'): void {
   const seen = readSeenFile(workspace, sessionId, dir)
   seen.currentProject = project
   writeSeenFile(workspace, sessionId, seen, dir)
+}
+
+/** v0.34.0 新列（stance/affect/triggers/domain）的宽松读取：
+ *  这里刻意不用 MemoryRow 的强类型——注入层不该因为 db 层某次列名调整就编译不过，
+ *  读不到就当没有（老库、老行都缺这几列）。 */
+function optStr(row: MemoryRow, key: 'stance' | 'affect' | 'domain'): string | null {
+  const v = (row as unknown as Record<string, unknown>)[key]
+  return typeof v === 'string' && v.trim() !== '' ? v.trim() : null
 }
 
 function toDocs(rows: MemoryRow[]): Doc[] {
@@ -234,6 +242,10 @@ function toDocs(rows: MemoryRow[]): Doc[] {
     created_at: r.created_at,
     updated_at: r.updated_at,
     last_accessed_at: r.last_accessed_at, // #91：衰减按最后使用时间
+    stance: optStr(r, 'stance'),
+    domain: optStr(r, 'domain'),
+    // v0.34.0：命中链路的分词缓存键（id+updated_at，改记忆即失效）
+    cacheKey: `${r.id}|${r.updated_at}`,
   }))
 }
 
@@ -287,6 +299,14 @@ function buildInjectionBody(
     lines.push(lbl('inject.sectionFormat', { label }))
     for (const r of rows) {
       lines.push(`- ${r.content}`)
+      // v0.34.0：事实之外补一行「我怎么看」。元首的原话是「没记录下你自己的理解和情绪」——
+      // 只存不注入等于没存，判断只有进了上下文才算数。
+      const stance = optStr(r, 'stance')
+      const affect = optStr(r, 'affect')
+      if (stance !== null || affect !== null) {
+        const tail = affect !== null ? `（情绪 ${affect}）` : ''
+        lines.push(`  - 我的理解：${stance ?? ''}${tail}`)
+      }
       injected.push(r.id) // 正文已注入 → 记入已见（命中链路不再重复注入）
     }
     lines.push('')
@@ -341,7 +361,7 @@ export function buildInjection(
   sessionId: string,
   _firstUserText: string = '',
   opts: Partial<InjectOptions> = {},
-  dir = '.dsh-meow',
+  dir = '.meow-memory-next',
 ): { text: string; injectedIds: string[] } | null {
   const o = { ...DEFAULT_OPTS, ...opts }
   const built = buildInjectionBody(db, o)
@@ -453,7 +473,7 @@ function buildProjectSection(db: MemoryDb, workspace: string, project: string, d
 }
 
 /** 段落文本视图（memory_project 工具用）：只要文本。 */
-export function buildProjectSectionText(db: MemoryDb, workspace: string, project: string, dir = '.dsh-meow'): string | null {
+export function buildProjectSectionText(db: MemoryDb, workspace: string, project: string, dir = '.meow-memory-next'): string | null {
   return buildProjectSection(db, workspace, project, dir)?.text ?? null
 }
 
@@ -515,7 +535,7 @@ export function buildReinjection(
   sessionId: string,
   projects: readonly string[],
   opts: Partial<InjectOptions> = {},
-  dir = '.dsh-meow',
+  dir = '.meow-memory-next',
 ): { text: string; injectedIds: string[] } | null {
   const o = { ...DEFAULT_OPTS, ...opts }
   const snapshot = buildInjectionBody(db, o)
@@ -568,7 +588,7 @@ function hitQuery(
   userText: string,
   o: InjectOptions,
   dir: string,
-): Array<{ id: string; level: string; content: string; updated_at: number | null }> {
+): Array<{ id: string; level: string; content: string; project: string | null; updated_at: number | null; stance: string | null; affect: string | null }> {
   const seenState = readSeenFile(workspace, sessionId, dir)
   const currentProject = seenState.currentProject
   const hitRows = [
@@ -596,7 +616,15 @@ function hitQuery(
   return hits
     .map((h) => {
       const row = byId.get(h.id)
-      return { id: h.id, level: h.level, content: row?.content ?? h.content, project: row?.project ?? null, updated_at: row?.updated_at ?? null }
+      return {
+        id: h.id,
+        level: h.level,
+        content: row?.content ?? h.content,
+        project: row?.project ?? null,
+        updated_at: row?.updated_at ?? null,
+        stance: row ? optStr(row, 'stance') : null,
+        affect: row ? optStr(row, 'affect') : null,
+      }
     })
 }
 
@@ -614,7 +642,7 @@ export function buildHitInjection(
   sessionId: string,
   userText: string,
   opts: Partial<InjectOptions> = {},
-  dir = '.dsh-meow',
+  dir = '.meow-memory-next',
 ): { text: string; injectedIds: string[] } | null {
   const o = { ...DEFAULT_OPTS, ...opts }
   const fresh = hitQuery(db, workspace, sessionId, userText, o, dir)
@@ -628,6 +656,10 @@ export function buildHitInjection(
       : ''
     lines.push(`[${proj} : ${h.level}] [${h.id}]${time}`)
     lines.push(h.content)
+    if (h.stance !== null || h.affect !== null) {
+      const tail = h.affect !== null ? `（情绪 ${h.affect}）` : ''
+      lines.push(`我的理解：${h.stance ?? ''}${tail}`)
+    }
     lines.push('')
   }
   lines.push(lbl('inject.boundary')) // #115：命中块同样贴在用户消息前，同款边界

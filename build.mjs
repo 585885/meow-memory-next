@@ -54,7 +54,7 @@ const clientOptions = {
   banner: {
     js: [
       'window.__ModuleLoader__.load({',
-      '  id: "meow-memory",',
+      '  id: "meow-memory-next",',
       '  factory: (require) => {',
       '    var module = { exports: {} };',
       '    var exports = module.exports;',

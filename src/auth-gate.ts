@@ -3,7 +3,7 @@
  *
  * 背景：dsh 的鉴权由 dsh-client-connection 执行，但它只包 connection.register 的
  * 路由与 index fallback 外；webServer.register 的路由不经过任何闸——本插件的
- * /meow-memory/* 三条路由此前跨站可读可写（同机接了栅栏的插件为 401/403）。
+ * /meow-memory-next/* 三条路由此前跨站可读可写（同机接了栅栏的插件为 401/403）。
  *
  * 修复与 dsh-meow-smooth 的 auth-gate 同源同语义（其 0.4.x 真机验证过的实现）：
  * - dsh ≥0.1.5：connection.requestRejection（Host fence 403 → 未认证 401 → 放行）。
@@ -139,7 +139,7 @@ export function authGate<R extends { writeHead: (...args: any[]) => void; end: (
       return
     }
     res.writeHead(503, { 'content-type': 'text/plain; charset=utf-8' })
-    res.end('meow-memory: authentication service unavailable')
+    res.end('meow-memory-next: authentication service unavailable')
   }
 }
 

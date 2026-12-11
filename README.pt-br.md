@@ -1,11 +1,16 @@
-# meow-memory 🐱📝
+# meow-memory-next 🐱📝
 
 | [中文](README.md) | [English](README.en.md) | [Português (BR)](README.pt-br.md) | [MIT License](LICENSE) |
 | :---: | :---: | :---: | :---: |
 
 Memória entre sessões para o [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH).
 
-Versão **0.31.0** ｜ Histórico: [CHANGELOG.md](CHANGELOG.md) ｜ Suporta **dsh 0.1.5**
+- **Autor**: Alisa Mikhailovna Kujou（元首 / 585885）
+- **Repositório**: https://github.com/585885/meow-memory-next
+- Versão **0.34.1** ｜ Histórico: [CHANGELOG.md](CHANGELOG.md) ｜ Suporta **dsh 0.1.5**
+
+> **Aviso de fork**: meow-memory-next é mantido por Alisa Mikhailovna Kujou（元首 / 585885） em https://github.com/585885/meow-memory-next, renomeado e estendido a partir da versão 0.34.0 de [meow-memory / dsh-meow-memory](https://github.com/Phant0Meow/dsh-meow-memory) (MIT, autor original Phant0Meow), sob a licença MIT original com os direitos autorais preservados.
+
 
 ## ✨ Recursos
 
@@ -13,12 +18,17 @@ Versão **0.31.0** ｜ Histórico: [CHANGELOG.md](CHANGELOG.md) ｜ Suporta **ds
 - **Injeção da primeira rodada (bloco de memória de longo prazo)**: antes da primeira mensagem do usuário, injeta soul / user / princípios de design / guia de memória. A memória entra como uma mensagem plugin snapshot independente antes da mensagem real do usuário e **nunca reescreve o prompt dele**; **a primeira rodada não roda acertos por palavra-chave** (eles começam na segunda).
 - **Acerto por palavra-chave a cada mensagem**: a partir da segunda mensagem do usuário, cada mensagem real busca fact/lesson/rules/topic (global + ancorado no projeto atual) e injeta os top-2 acertos. O acerto usa as **palavras-chave da entrada**, não o texto inteiro.
 - **Ancoragem no projeto atual**: passar o parâmetro `project` ancora o projeto atual daquela sessão; sem ancoragem os acertos buscam só o global (conversa fiada do usuário não atrapalha).
-- **Projetado para cache**: a section estática `meow-memory:guide` é registrada uma vez no system prompt — texto constante, então não quebra o cache KV do provider.
+- **Projetado para cache**: a section estática `meow-memory-next:guide` é registrada uma vez no system prompt — texto constante, então não quebra o cache KV do provider.
 - **Reinjeção após compactação**: depois que a sessão é compactada, a rodada seguinte reinjeta automaticamente o snapshot de longo prazo + o panorama dos projetos consultados nesta sessão com `memory_project` + o texto das memórias que esta sessão escreveu/atualizou — a IA não perde a lembrança de repente.
 - **Três coisas além dos níveis**: a escrita deduplica e faz merge automaticamente; o timestamp exibido é sempre o `updated_at`; informação global usa a marca global (distinto de deixar o campo vazio).
 - **Dream por janela**: com a janela ociosa por ≥3 horas ela fica elegível, e o próprio agente principal dela consolida em rodadas (memórias atômicas / topic / resumo de projeto); a **supressão em horário de pico** (09:00–12:00 e 14:00–18:00 no `timeZone` configurado, padrão Asia/Shanghai — os picos de tarifa da API) impede o disparo. Digitar `/dream` consolida na hora, sob demanda.
+- **Remoção de ruído na busca**: portão de pontuação (`minScore 6` / 0,35 × primeiro / mínimo 3) + **BM25 com peso por campo** (keywords ×3, triggers/domain ×2, corpo ×1) + ordenação por pontuação; `memory_search` informa `dropped` para mostrar quanto ruído literal foi cortado.
+- **Camada subjetiva**: a entrada pode levar `stance` (como a IA entende o assunto), `affect` (emoção, `rótulo:intensidade`), `triggers` ("que perguntas devem me encontrar") e `domain` (tag controlada `prefixo:tema`) — a injeção mostra "meu entendimento" junto do fato.
+- **Auto-evolução na reflexão**: a 4ª rodada do dream consome candidatos registrados na reflexão e grava lições reutilizáveis em `skills/<slug>/SKILL.md`; o estado vem do arquivo realmente gravado, não do que o modelo diz. Config: `evolve.{enabled,maxPerRound}`.
+- **Mais rápido**: as frequências de termos ficam em cache junto com a tokenização e o `df` conta só os termos da consulta — uma busca na biblioteca real (751 linhas ativas) caiu de 142ms para **28ms**, ~6ms no caminho de acerto por mensagem; 31 índices e checkpoint de WAL automático ao fim de cada dream.
+- **Poda automática ao fim de cada dream**: a manutenção roda no fim da consolidação — checkpoint de WAL (TRUNCATE), `dream_meta` truncado acima de 20.000 caracteres e o log de dream limitado às 200 entradas mais recentes. Tudo em try/catch: falha não lança erro nem invalida a consolidação.
 - **Reflexão**: depois de ≥7 passos de ferramenta seguidos dentro de uma mesma tarefa, o plugin pergunta ao modelo se há algo que valha memorizar desde a última consolidação. Se a última ferramenta for `memory_*`, considera que já houve memorização ativa e não reflete de novo.
-- **Portão de confiança de memória externa**: um `.dsh-meow` trazido pelo workspace que não foi criado nesta máquina (ex.: repositório externo clonado) fica pausado por padrão — um aviso na primeira rodada, e `/meow-trust` reativa na hora; bibliotecas criadas localmente e workspaces abertos antes do upgrade são confiados automaticamente, sem nenhum atrito no uso normal.
+- **Portão de confiança de memória externa**: um `.meow-memory-next` trazido pelo workspace que não foi criado nesta máquina (ex.: repositório externo clonado) fica pausado por padrão — um aviso na primeira rodada, e `/meow-trust` reativa na hora; bibliotecas criadas localmente e workspaces abertos antes do upgrade são confiados automaticamente, sem nenhum atrito no uso normal.
 - **UI do cliente**: o texto injetado é recolhido em uma barra, as rodadas de reflexão/dream em um card expansível, e a lista de sessões mostra ícones de estado do dream (🌙 consolidado / lua em respiração em andamento / lua cinza com barra pulado).
 - **Sem dependências de runtime instaladas separadamente**: `node:sqlite` + artefato esbuild (`lib/index.js`); o host DSH resolve os peers `schemastery` e `dsh-llm`. **Nenhum módulo nativo.**
 
@@ -27,7 +37,7 @@ Versão **0.31.0** ｜ Histórico: [CHANGELOG.md](CHANGELOG.md) ｜ Suporta **ds
 ### Instalação em um comando (recomendada)
 
 ```sh
-dsh plugin --profile web add github:Phant0Meow/dsh-meow-memory
+dsh plugin --profile web add github:585885/meow-memory-next
 ```
 
 Um comando instala e já vale: a instalação compila automaticamente (o pacote traz o script `prepare`), monta sozinho, e depois de reiniciar o `dsh web` novas sessões carregam o plugin automaticamente.
@@ -37,13 +47,13 @@ Um comando instala e já vale: a instalação compila automaticamente (o pacote 
 #### Fork em PT-BR
 
 ```sh
-dsh plugin --profile web add github:coutogilson/dsh-meow-memory
+dsh plugin --profile web add github:585885/meow-memory-next
 ```
 
 ### Desinstalação
 
 ```sh
-dsh plugin --profile web remove meow-memory
+dsh plugin --profile web remove meow-memory-next
 ```
 
 ### Instalação manual (desenvolvedores, qualquer instalação do DSH, sem npm)
@@ -52,12 +62,12 @@ dsh plugin --profile web remove meow-memory
 
    ```sh
    mkdir -p ~/.dsh/profiles/web/node_modules
-   ln -s /path/to/meow-memory ~/.dsh/profiles/web/node_modules/meow-memory
+   ln -s /path/to/meow-memory-next ~/.dsh/profiles/web/node_modules/meow-memory-next
    ```
 
    (Windows: `New-Item -ItemType Junction ...` — junction NTFS, sem precisar de administrador.)
 
-2. Adicione `meow-memory` ao `dsh.profile.bundles` do `package.json` do profile (como acima).
+2. Adicione `meow-memory-next` ao `dsh.profile.bundles` do `package.json` do profile (como acima).
 
 3. Reinicie o `dsh web`. Novas sessões carregam o plugin automaticamente.
 
@@ -69,14 +79,14 @@ O plugin não fixa número de versão: ele detecta as capacidades do host em run
 
 ## ⚙️ Configuração
 
-Todos os campos são opcionais (patch do profile ou `cordis.patch.yml`). **Também dá para não editar arquivo nenhum**: a página de configurações do DSH tem a aba "Meow memory" deste plugin (no mesmo nível de "Geral" e "Modelos"), onde todos os itens abaixo são editáveis na interface, com gravação por campo e restauração individual do padrão (restaurar padrão = voltar ao padrão de fábrica do plugin, sem sofrer a base do patch); depois de salvar, vale após recarregar a quente/reiniciar o plugin meow-memory.
+Todos os campos são opcionais (patch do profile ou `cordis.patch.yml`). **Também dá para não editar arquivo nenhum**: a página de configurações do DSH tem a aba "Meow memory" deste plugin (no mesmo nível de "Geral" e "Modelos"), onde todos os itens abaixo são editáveis na interface, com gravação por campo e restauração individual do padrão (restaurar padrão = voltar ao padrão de fábrica do plugin, sem sofrer a base do patch); depois de salvar, vale após recarregar a quente/reiniciar o plugin meow-memory-next.
 
 ```yaml
-- id: meow-memory
-  name: 'meow-memory'
+- id: meow-memory-next
+  name: 'meow-memory-next'
   config:
     enabled: true          # chave geral
-    projectDir: '.dsh-meow' # diretório de memória (relativo ao workspace)
+    projectDir: '.meow-memory-next' # diretório de memória (relativo ao workspace)
     promptLang: 'pt-br'    # ⚠️ configure explicitamente no primeiro uso (ver abaixo)
     hitTopK: 2             # máximo de entradas por acerto de palavra-chave a cada mensagem
     dream:
@@ -168,7 +178,7 @@ contratos de mensagem em um profile isolado, sem chamadas a modelos.
 
 ## 🙏 Agradecimentos
 
-Obrigado a cada contribuidor que faz o meow-memory melhorar:
+Obrigado a cada contribuidor do meow-memory upstream — estas mudanças foram herdadas neste fork e fazem o meow-memory-next melhorar:
 
 - **[daveycodez](https://github.com/daveycodez)** — pacote de prompts em inglês e tokenização do inglês ([PR #6](https://github.com/Phant0Meow/dsh-meow-memory/pull/6), lançado na v0.22.0)
 - **[chenmzh](https://github.com/chenmzh)** — injeção de memória como mensagem plugin snapshot independente, resolvendo a poluição do título da sessão ([PR #10](https://github.com/Phant0Meow/dsh-meow-memory/pull/10))

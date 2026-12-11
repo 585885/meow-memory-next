@@ -1,5 +1,5 @@
 /**
- * meow-memory v2 — 检索层。
+ * meow-memory-next v2 — 检索层。
  *
  * 分词（类别路由 v0.20.0，语言无关）：CJK（汉字+假名）连续段相邻 bigram + Unicode
  * 字母/数字（\p{L}\p{N}）整词；NFKC 归一化；标点/符号/emoji 丢弃。
@@ -27,6 +27,18 @@ export interface Doc {
   /** #91：最后使用时间（自动注入/检索命中时刷新）。衰减按"多久没用过"而非
    *  "多久没被编辑"——从未被用（null/缺省）回退 updated_at。 */
   last_accessed_at?: number | null
+  /** v0.34.0 主观层：泠晞对这条记忆的理解/判断。参与检索但权重低（stance ×1），
+   *  它的作用是让"我怎么想"也能被搜到，而不是替代事实匹配。 */
+  stance?: string | null
+  /** v0.34.0 反向索引：3-5 条「什么样的提问该命中我」。写入时由模型自己拟，
+   *  权重高于正文（×2）——它就是用查询侧的措辞写的，天然对齐。 */
+  triggers?: string[]
+  /** v0.34.0 受控命名空间标签（dsh:插件 / 游戏:拉格朗日 / 文档:签名）。×2 加权，
+   *  让同域提问优先命中同域记忆，而不是被同词异义拉走。 */
+  domain?: string | null
+  /** v0.34.0 分词缓存键：id + updated_at。同一条记忆在多次检索间不变 → 命中缓存；
+   *  改了记忆（updated_at 变）自然换键，不会读到旧 token。 */
+  cacheKey?: string
 }
 
 // CJK 类：汉字（\p{Script=Han} 覆盖基本区+Ext A~I）+ 假名 + 日文词内符号（々 叠字 / ー
@@ -233,6 +245,78 @@ function docText(d: Doc): string {
   return [d.title ?? '', d.content, ...d.keywords].join(' ')
 }
 
+/**
+ * v0.34.0 字段加权分词（检索链路专用）。
+ *
+ * 为什么不能简单 join：实测「升级」把游戏建筑拉进「升级插件」的查询、「签名」把
+ * project_cards 的 API 签名拉进「字体签名」——纯字面 BM25 分不出"这个词是关键词
+ * 还是正文里顺嘴带的"。字段权重让"写方精选过的词"（keywords/triggers/domain）
+ * 在长度归一化后仍然占优势，正文退成背景。
+ *
+ * 权重：keywords ×3 > triggers ×2 = domain ×2 > content ×1 = title/stance ×1。
+ */
+function weightedTokens(d: Doc): string[] {
+  const out: string[] = []
+  const push = (times: number, text: string): void => {
+    if (!text) return
+    const toks = tokenize(text)
+    for (let i = 0; i < times; i++) out.push(...toks)
+  }
+  push(3, (d.keywords ?? []).join(' '))
+  push(2, (d.triggers ?? []).join(' '))
+  push(2, d.domain ?? '')
+  push(1, [d.title ?? '', d.stance ?? ''].join(' '))
+  push(1, d.content)
+  return out
+}
+
+/** 一条文档的分词结果 + 词频表。tf 一起缓存是 v0.34.0 性能的关键：
+ *  每次查询重建 751 条文档的 tf Map（约 45 万次 Map.set）曾占掉单次检索 120ms 里的绝大部分，
+ *  而 tokenize 本身只占小头（缓存 token 数组几乎不提速，实测 pass0 496ms / pass1 505ms）。 */
+export interface DocEntry {
+  toks: string[]
+  tf: Map<string, number>
+  len: number
+  /** 命中链路专用：只含 title 的词，供 titleHit 判定（search 不填）。 */
+  titleToks?: string[]
+}
+
+function makeEntry(toks: string[], titleToks?: string[]): DocEntry {
+  const tf = new Map<string, number>()
+  for (const t of toks) tf.set(t, (tf.get(t) ?? 0) + 1)
+  return { toks, tf, len: toks.length, ...(titleToks === undefined ? {} : { titleToks }) }
+}
+
+/** 按记忆版本（id+updated_at）缓存分词与词频，写入侧改记忆时键变化 → 自动失效。
+ *  FIFO 半清而不是 LRU：这里命中率主要由"记忆条数稳定"决定，代价比维护链表低。 */
+export class TokenCache {
+  private map = new Map<string, DocEntry>()
+  constructor(private readonly cap = 4000) {}
+  get(key: string, build: () => DocEntry): DocEntry {
+    const hit = this.map.get(key)
+    if (hit !== undefined) return hit
+    const entry = build()
+    if (this.map.size >= this.cap) {
+      // 半清：保留最近一半（Map 迭代序 = 插入序），避免每次到顶都全清导致缓存抖动
+      const drop = Math.floor(this.cap / 2)
+      let i = 0
+      for (const k of this.map.keys()) {
+        if (i++ >= drop) break
+        this.map.delete(k)
+      }
+    }
+    this.map.set(key, entry)
+    return entry
+  }
+  get size(): number {
+    return this.map.size
+  }
+}
+
+const DOC_ENTRIES = new TokenCache(4000)
+/** 命中链路另开一份缓存：它的分词面是 keywords/内容片段且额外过了 hitKeep 过滤，与 search 不同键。 */
+const HIT_ENTRIES = new TokenCache(4000)
+
 /** 艾宾浩斯复习间隔分桶（年龄天数 → 权重）。 */
 export function recencyWeight(ageMs: number): number {
   const days = ageMs / 86_400_000
@@ -270,6 +354,35 @@ export interface SearchOptions {
   explain?: boolean
   /** #122：命中链路停用词扩展（内置中文功能词表拦不住的领域流程词，如「拍板」「测试」）。 */
   stopwords?: string[]
+  /** v0.34.0 相关性门槛：没有门槛时 3.04 分与 54.71 分并列输出（实测），
+   *  用户看到的就是「翻出不相干的」。见 applyGate。 */
+  gate?: SearchGate
+}
+
+/** v0.34.0 相关性门槛。三个旋钮都是保守侧默认值：宁可少给两条，也别拿 38% 的无关条目
+ *  去干扰模型判断。minKeep 是兜底——门槛再高也不能让检索突然变空。 */
+export interface SearchGate {
+  /** 绝对分下限（BM25 原始分口径，实测「插件」全库 LIKE 命中 33.6%，此值以下基本是噪音） */
+  minScore?: number
+  /** 相对分下限：只保留 ≥ 首名 × 该比例 的条目 */
+  minRatio?: number
+  /** 无论分数多低，至少保留前几条（保证「确实只有一两条相关」时仍有输出） */
+  minKeep?: number
+}
+
+export const DEFAULT_GATE: Required<SearchGate> = { minScore: 6, minRatio: 0.45, minKeep: 3 }
+
+/**
+ * 按门槛裁剪已排序命中。返回被保留的数组（顺序不变，仍是分数降序）。
+ * 抽成独立函数是为了让工具层能同时拿到「丢了几个」，在 note 里如实说明。
+ */
+export function applyGate(hits: RankedHit[], gate: SearchGate = {}): { kept: RankedHit[]; dropped: number } {
+  const g = { ...DEFAULT_GATE, ...gate }
+  if (hits.length === 0) return { kept: [], dropped: 0 }
+  const top = hits[0].score
+  const floor = Math.max(g.minScore, top * g.minRatio)
+  const kept = hits.filter((h, i) => i < g.minKeep || h.score >= floor)
+  return { kept, dropped: hits.length - kept.length }
 }
 
 /**
@@ -283,31 +396,30 @@ export function search(query: string, docs: Doc[], opts: SearchOptions = {}): Ra
   if (q.length === 0 || docs.length === 0) return []
 
   const n = docs.length
-  const docToks = docs.map((d) => tokenize(docText(d)))
-  const avgdl = docToks.reduce((s, t) => s + t.length, 0) / n || 1
+  // v0.34.0：字段加权分词 + 按记忆版本缓存（cacheKey 缺省时退回 docText 全拼）
+  const entries = docs.map((d) =>
+    d.cacheKey !== undefined
+      ? DOC_ENTRIES.get(d.cacheKey, () => makeEntry(weightedTokens(d)))
+      : makeEntry(weightedTokens(d)),
+  )
+  const avgdl = entries.reduce((s, e) => s + e.len, 0) / n || 1
 
+  // df 只对查询词数一遍：老写法把语料里每个词都数进 df（45 万次 Map 写入）才拿到几个查询词的 df。
+  const qTerms = [...new Set(q)]
   const df = new Map<string, number>()
-  const tf: Array<Map<string, number>> = []
-  for (const toks of docToks) {
-    const m = new Map<string, number>()
-    const seen = new Set<string>()
-    for (const t of toks) {
-      m.set(t, (m.get(t) ?? 0) + 1)
-      if (!seen.has(t)) {
-        seen.add(t)
-        df.set(t, (df.get(t) ?? 0) + 1)
-      }
-    }
-    tf.push(m)
+  for (const term of qTerms) {
+    let c = 0
+    for (const e of entries) if (e.tf.has(term)) c++
+    df.set(term, c)
   }
 
   const k1 = 1.5
   const b = 0.75
   const raw: number[] = docs.map((_, di) => {
     let s = 0
-    const len = docToks[di].length
-    for (const term of q) {
-      const f = tf[di].get(term)
+    const len = entries[di].len
+    for (const term of qTerms) {
+      const f = entries[di].tf.get(term)
       if (!f) continue
       const idf = Math.log(1 + (n - (df.get(term) ?? 0) + 0.5) / ((df.get(term) ?? 0) + 0.5))
       s += idf * ((f * (k1 + 1)) / (f + k1 * (1 - b + (b * len) / avgdl)))
@@ -339,7 +451,9 @@ export function search(query: string, docs: Doc[], opts: SearchOptions = {}): Ra
     })
   }
   hits.sort((a, b) => b.score - a.score)
-  return hits.slice(0, k)
+  // v0.34.0：先过门槛再截 k——顺序反了就成了「取前 k 再丢」，门槛等于没设。
+  const gated = opts.gate === undefined ? hits : applyGate(hits, opts.gate).kept
+  return gated.slice(0, k)
 }
 
 /**
@@ -364,20 +478,21 @@ export function keywordHitScore(query: string, docs: Doc[], opts: SearchOptions 
   for (const t of q) qTf.set(t, (qTf.get(t) ?? 0) + 1)
 
   const n = docs.length
-  const docToks = docs.map((d) => hitKeep(tokenize([d.content, d.title ?? ''].join(' '))))
+  // v0.34.0：分词面按记忆版本缓存（同样的 751 条文档、同样的词表，每条消息重算一次纯浪费）
+  const buildHit = (d: Doc): DocEntry =>
+    makeEntry(
+      hitKeep(tokenize([d.content, d.title ?? ''].join(' '))),
+      hitKeep(tokenize(d.title ?? '')),
+    )
+  const entries = docs.map((d) =>
+    d.cacheKey !== undefined ? HIT_ENTRIES.get(d.cacheKey, () => buildHit(d)) : buildHit(d),
+  )
+  // df 只数查询词（老写法把语料全词表都塞进 df，是一条消息里最贵的一步）
   const df = new Map<string, number>()
-  const tf: Array<Map<string, number>> = []
-  for (const toks of docToks) {
-    const m = new Map<string, number>()
-    const seen = new Set<string>()
-    for (const t of toks) {
-      m.set(t, (m.get(t) ?? 0) + 1)
-      if (!seen.has(t)) {
-        seen.add(t)
-        df.set(t, (df.get(t) ?? 0) + 1)
-      }
-    }
-    tf.push(m)
+  for (const t of qTf.keys()) {
+    let c = 0
+    for (const e of entries) if (e.tf.has(t)) c++
+    df.set(t, c)
   }
   const idf = (t: string): number =>
     Math.log(1 + (n - (df.get(t) ?? 0) + 0.5) / ((df.get(t) ?? 0) + 0.5))
@@ -385,7 +500,7 @@ export function keywordHitScore(query: string, docs: Doc[], opts: SearchOptions 
   const raw: number[] = docs.map((_, di) => {
     let s = 0
     for (const [t, f] of qTf) {
-      if (tf[di].has(t)) s += idf(t) * f
+      if (entries[di].tf.has(t)) s += idf(t) * f
     }
     return s
   })
@@ -402,17 +517,17 @@ export function keywordHitScore(query: string, docs: Doc[], opts: SearchOptions 
     // 多字关键词全匹配自带 ≥2 个 bigram，走 ≥2 overlap 通道。
     let overlap = 0
     let onlyToken = ''
-    for (const t of qTf.keys()) if (tf[di].has(t)) { overlap++; onlyToken = t }
+    for (const t of qTf.keys()) if (entries[di].tf.has(t)) { overlap++; onlyToken = t }
     const strongSingle = onlyToken.length >= 3 || (docs[di].keywords ?? []).includes(onlyToken)
     if (overlap < 2 && !strongSingle) continue
-    const len = docToks[di].length
+    const len = entries[di].len
     const coverage = len > 0 ? overlap / Math.min(len, qLen) : 0
     let w = 1
     if (now !== null && docs[di].importance < 3 && !(raw[di] >= 0.85 * maxRaw)) {
       w = recencyWeight(now - (docs[di].last_accessed_at ?? docs[di].updated_at)) // #91 同 search：按最后使用时间衰减
     }
     const impW = 1 + (docs[di].importance - 1) * 0.25
-    const titleHit = tokenize(docs[di].title ?? '').some((t) => qTf.has(t))
+    const titleHit = (entries[di].titleToks ?? []).some((t) => qTf.has(t))
     out.push({
       id: docs[di].id,
       level: docs[di].level,

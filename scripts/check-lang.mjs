@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * meow-memory 语言包自查（贡献者工具，v0.19.0）。
+ * meow-memory-next 语言包自查（贡献者工具，v0.19.0）。
  *
  * 用法：
  *   npm run check-lang              ← 检查 src/prompts/ 下所有已 ship 的语言包（en / pt-br / ...）

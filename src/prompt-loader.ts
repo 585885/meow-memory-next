@@ -1,5 +1,5 @@
 /**
- * meow-memory — prompt 文案加载器（v0.19.0：prompt 文案外置为数据文件）。
+ * meow-memory-next — prompt 文案加载器（v0.19.0：prompt 文案外置为数据文件）。
  *
  * 目标（用户拍板 2026-08-27）：
  * - prompt 文案 = 数据而非代码：所有注入给模型的文案存 prompts/<lang>/*.md，
@@ -61,6 +61,7 @@ export const SLOTS = [
   'dream-atomic',
   'dream-topic',
   'dream-project-summary',
+  'dream-evolve',
   'welcome-guide',
   'first-create-notice',
   'external-memory-notice',
@@ -79,7 +80,7 @@ export const SLOT_PARAMS: Partial<Record<SlotName, readonly string[]>> = {
   'welcome-guide': ['homePath'],
 }
 
-/** 读槽位原始文本，逐槽位 fallback：①实例覆盖层（homedir/.dsh-meow/prompts/<lang>/，
+/** 读槽位原始文本，逐槽位 fallback：①实例覆盖层（homedir/.meow-memory-next/prompts/<lang>/，
  *  用户自定义、可只覆盖部分槽位）→ ②内置语言包 <lang> → ③内置 zh 兜底。
  *  文件在③仍缺失直接 throw（部署完整性由 build.mjs 拷贝保证）。
  *  末尾空白剥离：md 文件惯例以换行结尾，而原代码常量末尾无换行——剥离后与外置前逐字节等价。 */
@@ -131,7 +132,7 @@ export function parseKeyValueText(text: string): Map<string, string> {
 export function resolveSlotText(slot: SlotName, params: Readonly<Record<string, string>> = {}, lang: string = getPromptLang()): string {
   const required = SLOT_PARAMS[slot] ?? []
   for (const p of required) {
-    if (!(p in params)) throw new Error(`[meow-memory] 槽位 ${slot} 缺少必需占位符 {${p}}`)
+    if (!(p in params)) throw new Error(`[meow-memory-next] 槽位 ${slot} 缺少必需占位符 {${p}}`)
   }
   return fillTemplate(readSlotFile(slot, lang), params)
 }
@@ -139,7 +140,7 @@ export function resolveSlotText(slot: SlotName, params: Readonly<Record<string, 
 /** 取键值文案单个值（labels.md / tools.md）。缺键 throw——静默回退会产出错误文案，宁可暴露。 */
 export function keyedValue(slot: 'labels' | 'tools', key: string, lang: string = getPromptLang()): string {
   const v = resolveKeyedText(slot, lang).get(key)
-  if (v === undefined) throw new Error(`[meow-memory] prompt 文案缺失：${slot}.md 的 "${key}"`)
+  if (v === undefined) throw new Error(`[meow-memory-next] prompt 文案缺失：${slot}.md 的 "${key}"`)
   return v
 }
 

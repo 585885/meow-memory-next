@@ -1,5 +1,5 @@
 /**
- * meow-memory — 出厂默认值的单一来源（纯数据模块，host 与 client 共用）。
+ * meow-memory-next — 出厂默认值的单一来源（纯数据模块，host 与 client 共用）。
  *
  * 两个消费者：
  *  ①host：config 解析兜底 + 设置页 base（预填层）的默认部分（index.ts）；
@@ -22,7 +22,7 @@ export const DEFAULT_RULES_REVIEW_DAYS = 2
 /** 出厂默认值（设置页 base 的默认层）。promptLang 刻意缺席=未设置语义（默认 zh+首用引导）。 */
 export const CONFIG_DEFAULTS = {
   enabled: true,
-  projectDir: '.dsh-meow',
+  projectDir: '.meow-memory-next',
   hitTopK: 2,
   /** #122：命中链路停用词扩展（领域流程词）。设置页暂无列表编辑器，经 cordis.patch.yml 配置。 */
   hitStopwords: [],

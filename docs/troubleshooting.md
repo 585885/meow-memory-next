@@ -22,12 +22,12 @@ This package compiles itself through a `prepare` script (`node build.mjs`) on in
 
    ```sh
    mkdir -p ~/.dsh/profiles/web/node_modules
-   ln -s /path/to/meow-memory ~/.dsh/profiles/web/node_modules/meow-memory
+   ln -s /path/to/meow-memory-next ~/.dsh/profiles/web/node_modules/meow-memory-next
    ```
 
    (On Windows: `New-Item -ItemType Junction ...` — NTFS junction, no admin needed.)
 
-2. Add `meow-memory` to the profile `package.json`'s `dsh.profile.bundles`.
+2. Add `meow-memory-next` to the profile `package.json`'s `dsh.profile.bundles`.
 
 3. Restart `dsh web`. New sessions pick up the plugin automatically.
 
@@ -38,7 +38,7 @@ The plugin declares `@deepseek-ai/schemastery` as a **peerDependency** and keeps
 ### Remove
 
 ```sh
-dsh plugin --profile web remove meow-memory
+dsh plugin --profile web remove meow-memory-next
 ```
 
 ---
@@ -109,7 +109,7 @@ Priority: **breathing > skipped > crescent**. New activity removes the icon.
 
 ### All moon icons disappeared / routes 403, a connection warning in the log
 
-The `/meow-memory/*` data routes (the source of the moon icons) sit behind an auth gate: the host's official `connection` service is preferred; on some 0.2.x hosts that service is not exposed to plugins, and the gate degrades to a **loopback fence** (loopback Host + `sec-fetch-site` + Origin triple check — cross-site requests are still fully blocked; one `connection service unavailable` warning is logged at startup). Everything keeps working, only the cookie-auth layer is absent (#78). If routes return 403 wholesale on older hosts (≤0.1.2), make sure the browser URL is loopback or the host's `trustedHosts` is configured.
+The `/meow-memory-next/*` data routes (the source of the moon icons) sit behind an auth gate: the host's official `connection` service is preferred; on some 0.2.x hosts that service is not exposed to plugins, and the gate degrades to a **loopback fence** (loopback Host + `sec-fetch-site` + Origin triple check — cross-site requests are still fully blocked; one `connection service unavailable` warning is logged at startup). Everything keeps working, only the cookie-auth layer is absent (#78). If routes return 403 wholesale on older hosts (≤0.1.2), make sure the browser URL is loopback or the host's `trustedHosts` is configured.
 
 ### A throwaway-task workspace polluted the memory db
 
@@ -121,7 +121,7 @@ List it in `disabledWorkspaces`: cwd is matched exactly (path normalisation: uni
 
 ### Where does the memory live?
 
-- Workspace level: `<workspace>/<projectDir>/memory.db` (`projectDir` defaults to `.dsh-meow`)
+- Workspace level: `<workspace>/<projectDir>/memory.db` (`projectDir` defaults to `.meow-memory-next`)
 - Session level traces: `<workspace>/<projectDir>/sessions/<id>.json`
 - Instance-level global directory (logs / window-index / prompts overrides / migrate state): decided by `homeDir`
 
@@ -129,7 +129,7 @@ List it in `disabledWorkspaces`: cwd is matched exactly (path normalisation: uni
 
 Just tell the AI (the `memory_home` tool) — no code and no restart. Or set a preset marker / absolute path in the settings page or the `homeDir` field.
 
-A switch persists across restarts: on success the tool writes a pointer file at `$DSH_HOME/storages/meow-memory-home.json`, which startup reads back (explicit `homeDir` config and the `MEOW_MEMORY_HOME` env still take precedence). A missing/corrupt pointer or a deleted target silently falls back to the platform default.
+A switch persists across restarts: on success the tool writes a pointer file at `$DSH_HOME/storages/meow-memory-next-home.json`, which startup reads back (explicit `homeDir` config and the `MEOW_MEMORY_NEXT_HOME` env still take precedence). A missing/corrupt pointer or a deleted target silently falls back to the platform default.
 
 A switch = same-volume move / cross-volume copy; **the old directory is never deleted automatically**; if the target already holds content it is enabled as-is without overwriting; an invalid `target` never switches by mistake (it reports clearly and keeps the current directory); a failure leaves data untouched and can be retried later.
 
@@ -143,11 +143,11 @@ Set `backup.enabled: true`: at the end of each dream, `memory.db` is snapshotted
 
 `autoMigrate` defaults to `true`: a legacy `PROJECT.md` is migrated when the db is first opened.
 
-### A cloned repo carries a `.dsh-meow`, memory is paused with an "external memory library" notice
+### A cloned repo carries a `.meow-memory-next`, memory is paused with an "external memory library" notice
 
 That is the **external memory trust gate** (#64): storing the memory db inside the workspace means anyone can pre-seed one — a malicious repo carrying a crafted `memory.db` (or `PROJECT.md`) would have its content injected as "your own long-term memory", zero-interaction and zero notice. Hence:
 
-- A `.dsh-meow` **not created on this machine** is paused by default (no injection, no retrieval, no consolidation, no writes; `memory_*` tools refuse), with a one-time notice on the first message;
+- A `.meow-memory-next` **not created on this machine** is paused by default (no injection, no retrieval, no consolidation, no writes; `memory_*` tools refuse), with a one-time notice on the first message;
 - If it is your own project (new machine / restored backup / copied directory), type **`/meow-trust`** in the composer to re-enable — takes effect immediately, no restart; if you do not recognize the library, keep it paused or add the workspace to `disabledWorkspaces`;
 - **Normal local use is unaffected**: libraries the plugin itself creates are trusted at creation; on upgrade, every workspace listed in `window-index.json` (= actually opened on this machine before the upgrade) is auto-seeded as trusted.
 
@@ -169,7 +169,7 @@ One dictionary file plus one line in `SUPPORTED_UI_LOCALES` (no UI code changes)
 
 ### How do I add a prompt language pack?
 
-Prompt copy is data (one directory per language under `src/prompts/`, hot-read at runtime — no code changes needed). See [`src/prompts/README.md`](../src/prompts/README.md) for the contributor guide and `npm run check-lang`. Instance-level overrides: drop same-named slot files into `<home>/.dsh-meow/prompts/<lang>/` (partial overrides welcome).
+Prompt copy is data (one directory per language under `src/prompts/`, hot-read at runtime — no code changes needed). See [`src/prompts/README.md`](../src/prompts/README.md) for the contributor guide and `npm run check-lang`. Instance-level overrides: drop same-named slot files into `<home>/.meow-memory-next/prompts/<lang>/` (partial overrides welcome).
 
 ---
 

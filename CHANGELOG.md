@@ -1,5 +1,67 @@
 # Changelog
 
+## Fork 说明（meow-memory-next）
+
+本仓库是 meow-memory-next，由 **Alisa Mikhailovna Kujou（585885）** 维护：
+
+- 上游：[meow-memory / dsh-meow-memory](https://github.com/Phant0Meow/dsh-meow-memory)（作者 Phant0Meow，MIT），本 fork 继承其 MIT 许可与版权声明。
+- 仓库：https://github.com/585885/meow-memory-next
+- 改动：在上游 **0.34.0 改造版**基础上完成完整的 `meow-memory` → `meow-memory-next` 改名切割（包名、bundle id、工作区目录 `.dsh-meow` → `.meow-memory-next`、环境变量 `MEOW_MEMORY_HOME` → `MEOW_MEMORY_NEXT_HOME`、home 指针），并内置**旧库自动迁移**（工作区与全局两层目录，同盘 rename / 跨盘 copy 降级，目标非空不覆盖、失败不留半成品、幂等）。
+- 功能面（检索门槛、字段加权 BM25、主观层四字段、dream 第 4 组 skill 进化、142ms→28ms 性能优化）沿用上游 0.34.0，详见下方条目。
+
+## v0.34.1 (2026-12-12)
+
+### 维护性修正（fork 第二版）
+
+- **修复 `config-volatile` 契约测试的过时断言**：源码 `mergeConfigLayer` 早已同时兼容「裸对象」与「`get()` 引用」两种 Config 形状，但测试仍锁死裸对象形态，导致 `npm test` 报 6 项失败。现测试按源码同款判据 `v.get ? v.get() : v` 解包后再断言语义——**只验行为、不锁形态**。由 5 passed/6 failed → **11 passed / 0 failed**。
+- **补齐 `package.json` 元数据**：新增 `author`（Alisa Mikhailovna Kujou / 585885）与 `engines.node >= 22.5.0`（`node:sqlite` 的最低要求，此前缺失会让老 Node 用户装完才发现跑不起来）。
+- 三语文档版本号同步至 0.34.1；`npm pack` 干跑验证通过（50 文件 / 533.6 kB tarball）。
+
+### 已知状态
+
+- 记忆库实测：1436 条 / 1003 active / 31 索引 / 4 条 skill 候选待 dream 消化。
+- 主观层填充：`triggers` 与 `domain` 覆盖 287–388 条，`stance` 与 `affect` 仍在按需补充中（只给正文里本就有判断/情绪线索的条目补，不编）。
+
+## v0.34.0 (2026-11-27)
+
+### 检索去噪：分数门槛 + 字段加权 + 按分排序
+
+- **相关性门槛**（`DEFAULT_GATE = { minScore: 6, minRatio: 0.45, minKeep: 3 }`）：先按 `max(绝对分, 首名×比例)` 裁掉字面沾边的低分命中，再截 top-k；保底 3 条防一刀切空。此前 3.04 分与 54.71 分并列输出，实测无关率 38%。
+- **字段加权 BM25**：keywords ×3、triggers ×2、domain ×2、title/stance ×1、content ×1——纯字面打分分不出「精选关键词」和「正文顺嘴带的词」（实测「升级」把游戏建筑拉进「升级插件」、「签名」把函数签名拉进「字体签名」）。
+- **按分数排序**：`memory_search` 结果改为分数降序、同分旧者优先（此前按时间戳升序重排，最相关的可能排在末尾）。
+- `memory_search` 回执新增 `dropped` 数量，note 里说明裁掉了多少条。
+- **存量回填**：759 条 active 记忆（fact 272 / lesson 379 / topic 53 / rules 55）由四个 archivist 分工补齐 `triggers`（均 4.0 条）与 `domain`，写入用 SQL 直写、**不动 `updated_at`**（否则 recencyWeight 全变 1.0、近期权重失效）。A/B（同一套代码、只切换字段有/无）：问「插件装在 profile 哪个目录」时 top1 从 `rules:0mwpz87yf`(22.83) 变成 `lesson:0mwwhv8h3`(34.17)——正是该命中的那条；门槛 0.35→0.45 后 10 条基准查询的保留总数 311→153，**top1 全部不变**。
+
+### 主观层：记录「我怎么想」而不只是「发生了什么」
+
+- 新增四列：`stance`（理解/判断/立场）、`affect`（情绪 `标签:强度`）、`triggers`（「什么样的提问该命中我」反向问句，JSON 数组）、`domain`（受控标签 `前缀:主题`，如 `dsh:插件`）。
+- `memory_remember` 接受这四个参数；合并去重时**有值才覆盖**，不会把老条目的理解清空。
+- `memory_update` 同步支持；**显式传空串/空数组 = 清掉该字段**，传了非法值会在 `reason` 里说清。
+- 首轮注入与每消息命中都会把 `我的理解：…（情绪 …）` 附在条目正文后——AI 看到的不只是事实，还有自己当时的判断。
+
+### 反思轮自我进化：把可复用的部分写成 skill
+
+- dream 从 3 组扩为 **4 组**：原子记忆 → topic → 项目总结 → **evolve**（只有存在待处理候选时才追加，组标记的 n 动态计算）。
+- reflect 轮自动把「可复用经验」登记为候选（active lesson、24h 内、≥40 字、按名字去重、每轮最多 1 条）；evolve 轮消费候选，写成 `<homeDir>/skills/<slug>/SKILL.md` 后标记 `written`，不值得的标 `rejected`——**按文件是否真落盘反推状态**，不靠模型自述。
+- 新配置 `evolve: { enabled: true, maxPerRound: 2 }`，设置页新增「自我进化（写 skill）」分组。
+
+### 性能：单次检索 142ms → 28ms
+
+- **词频表随分词结果一起缓存**（按 `id|updated_at` 失效）：此前每次查询重建 751 条文档的 `tf` Map（约 45 万次写入），占了 120ms 里的绝大部分；只缓存 token 数组几乎不提速（实测 pass0 496ms / pass1 505ms）。
+- **`df` 只统计查询词**：老写法把整个语料的词表都数进 `df` 才拿到几个查询词的 df。
+- 每消息命中链路同样受益：首轮 62ms/4 条消息，之后 24ms/4 条（约 6ms/条）。
+- 数据库：**31 个索引**（每层 status/src/upd/proj，fact/lesson/topic/rules 另加 dom），老库打开时自动 `upgrade()` 补列后再建；dream 收尾自动 `wal_checkpoint(TRUNCATE)` + 修剪 `dream_meta`（保留 20000 字符）与 `dream_log`（保留 200 行）——真实库 WAL 4.6MB → 0。
+
+### 修复：`memory_update` 不再「假成功」
+
+- 参数被静默丢弃时（content 空串、status 非法、importance 非数、goal 非 topic、project 用在 soul/user 层、keywords 归一后为空）此前 `patch` 为空仍返回 `{ok:true}`，五种失败原因全渲染成「未找到该记忆」。现在返回 `{ok:false, reason}` 并逐条说明。
+
+### 配套：模型手册与 dream/reflect 提示词补上新字段
+
+- 三语 `system-guide.md`（注入给模型的记忆手册）此前**完全没提**四个新字段——schema 有了、手册不写，模型照样不会传，主观层会静默落空。现在补：`memory_remember` 建议带 `stance/affect/triggers/domain`；`memory_search` 说明 `dropped` 与门槛是设计如此；新增「stance/affect」「triggers」「domain」三节准则。
+- 三语 `dream-atomic.md` 增第 15 条：仍 active、且能从正文看出当时判断的条目，整理时顺手补 `stance`/`triggers`/`domain`；`affect` 只在正文确有情绪时才补——替过去的自己编情绪比留空更糟。
+- 三语 `reflect.md`【三】增第 4 条：新写条目尽量带主观层与 triggers，检索只认字面，没有 triggers 的条目等用户换了说法就召不到。
+
 ## v0.33.3 (2026-11-24)
 
 ### 修复：memory_remember/update 的 keywords 参数导致整轮 MALFORMED_RESPONSE（#124）
@@ -13,7 +75,7 @@
 
 ### 修复：全新工作区首条消息误报「外部记忆库」并跳过首轮注入（#121）
 
-- 信任门在库未建、信任未注册前先判「未信任」→ 插入误报提示并跳过首轮注入，14ms 后懒建库才写 `created-empty` 信任——顺序错位。修法（报告人建议）：信任门前先判 `<ws>/.dsh-meow` **目录是否存在**——不存在 = 无任何可预置内容，直接放行（后续 getDb 懒建库即自动信任）；只判 memory.db 不够，「只预置 PROJECT.md、无库」的恶意目录仍触发信任门（#64 意图保持）。每个全新工作区少一次误报 + 首轮注入不再被跳过。
+- 信任门在库未建、信任未注册前先判「未信任」→ 插入误报提示并跳过首轮注入，14ms 后懒建库才写 `created-empty` 信任——顺序错位。修法（报告人建议）：信任门前先判 `<ws>/.meow-memory-next` **目录是否存在**——不存在 = 无任何可预置内容，直接放行（后续 getDb 懒建库即自动信任）；只判 memory.db 不够，「只预置 PROJECT.md、无库」的恶意目录仍触发信任门（#64 意图保持）。每个全新工作区少一次误报 + 首轮注入不再被跳过。
 
 ### 修复：每消息命中注入准入门槛（#122）
 
@@ -42,7 +104,7 @@
 ### 修复：宿主会话事件流兼容 + 失败响一次（#117）
 
 - 0.2.x 宿主移除了 `session.events` getter；访问链硬化为 `snapshotEvents() → ownEvents() → events`（每步 try/catch，rc.3 拍板 API 优先，turn 计数跨 fork/恢复更准）。
-- #117 实测教训：静默失效只有查库才能发现——事件流不可读时每进程一次性 `console.warn` + 工作区 `.dsh-meow/edit-diag.log` 落一行 probe（agent/headerId/cwd/三访问器类型探针），宿主漂移从此可从日志直接定位。
+- #117 实测教训：静默失效只有查库才能发现——事件流不可读时每进程一次性 `console.warn` + 工作区 `.meow-memory-next/edit-diag.log` 落一行 probe（agent/headerId/cwd/三访问器类型探针），宿主漂移从此可从日志直接定位。
 
 ### 修复：dream 长会话委托 413 的止损与还原（#118）
 
@@ -102,7 +164,7 @@
 
 ### 修复：memory_home 切换跨重启持久（#70）
 
-- 切换成功时在稳定位置 `$DSH_HOME/storages/meow-memory-home.json` 落指针，启动时读回（显式 `homeDir` 配置与 `MEOW_MEMORY_HOME` env 仍优先）。指针缺失/损坏/目标已删一律静默回平台默认，绝不影响启动。
+- 切换成功时在稳定位置 `$DSH_HOME/storages/meow-memory-next-home.json` 落指针，启动时读回（显式 `homeDir` 配置与 `MEOW_MEMORY_NEXT_HOME` env 仍优先）。指针缺失/损坏/目标已删一律静默回平台默认，绝不影响启动。
 
 ### 修复：dream 定时器不再拖住宿主进程（#60）
 
@@ -118,7 +180,7 @@
 
 ### 安全：webServer 直注册路由接入鉴权闸（#57）
 
-- `/meow-memory/dreamed-sessions`、`/dream-events`、`/skip-dreams` 三条路由此前经 `webServer.register` 裸注册、不经过 dsh-client-connection 的鉴权层——跨站可读会话元数据、可写参与门控（同机接了栅栏的插件为 401/403，本插件 200）。
+- `/meow-memory-next/dreamed-sessions`、`/dream-events`、`/skip-dreams` 三条路由此前经 `webServer.register` 裸注册、不经过 dsh-client-connection 的鉴权层——跨站可读会话元数据、可写参与门控（同机接了栅栏的插件为 401/403，本插件 200）。
 - 现在与官方 /api 同闸：dsh ≥0.1.5 走 `connection.requestRejection`；≤0.1.2 逐语义复刻旧版 Host fence（loopback/trustedHosts/sec-fetch-site/Origin 同源）；connection 服务整个缺失时保守 503（鉴权不可用宁可不可用）。实现与 dsh-meow-smooth 的 auth-gate 同源（其真机验证过的版本）。
 
 ### 修复：dream 轮次计划漂移（#69）
@@ -201,7 +263,7 @@
 
 ### 新增：全局数据目录可配置（homeDir）——三预设 + 自动迁移 + 热切换
 
-- 设置页新增「目录与迁移」分组：**全局数据目录**支持三个预设（`default`=平台用户主目录 `~/.dsh-meow`、`dsh-storage`=`<DSH_HOME>/storages/meow-memory`、`plugin-root`=插件根 `storage/`）与自定义绝对路径，预设旁显示服务端解析的实际落点；radio 下方为逐项目的**记忆目录**（projectDir）与**自动迁移旧库**开关。设置页布局同步调整：总开关置顶，目录三件垫底。
+- 设置页新增「目录与迁移」分组：**全局数据目录**支持三个预设（`default`=平台用户主目录 `~/.meow-memory-next`、`dsh-storage`=`<DSH_HOME>/storages/meow-memory-next`、`plugin-root`=插件根 `storage/`）与自定义绝对路径，预设旁显示服务端解析的实际落点；radio 下方为逐项目的**记忆目录**（projectDir）与**自动迁移旧库**开关。设置页布局同步调整：总开关置顶，目录三件垫底。
 - **迁移语义（安全红线）**：目标与当前相同则不动；目标非空视为已迁移，直接启用绝不覆盖；目标为空先试同盘 `rename`（瞬移），跨盘/占用降级递归复制——**旧目录任何情况下都不自动删除**，搬完落 `home-dir.json` 标记。
 - **热切换**：保存后后台异步搬移、搬完即切（模块级状态口，全部消费点动态化），dsh 不重启、插件不重载、在跑会话无感知。
 - 全局日志清扫同步落地：白名单四日志超 48h 删除、`perf.log` 超 5MB 轮转保一代。
@@ -229,10 +291,10 @@
 
 ### 修复：dsh 0.1.7 的 v4 会话不再接受通用 source kind `plugin`（新会话整轮失败）
 
-- **问题**：session format v4 要求每条消息声明自己的生产者 kind，退役的通用 kind `plugin` 在写入侧（JSONL 落盘用的 `encodeCurrentEvent`）与读取侧（行准入）都被拒绝，报 `format v4 message requires a producer-owned source kind`。本插件的快照（snapshot）/ 通知（notice）/ 反思轮 / dream 轮消息此前都用 `{ kind: 'plugin', plugin: 'meow-memory' }`，于是在 0.1.7 上**新会话一注入就整轮失败**（界面表现为「本轮运行失败」）。停用整个插件可以规避，但记忆功能随之全部失效。
+- **问题**：session format v4 要求每条消息声明自己的生产者 kind，退役的通用 kind `plugin` 在写入侧（JSONL 落盘用的 `encodeCurrentEvent`）与读取侧（行准入）都被拒绝，报 `format v4 message requires a producer-owned source kind`。本插件的快照（snapshot）/ 通知（notice）/ 反思轮 / dream 轮消息此前都用 `{ kind: 'plugin', plugin: 'meow-memory-next' }`，于是在 0.1.7 上**新会话一注入就整轮失败**（界面表现为「本轮运行失败」）。停用整个插件可以规避，但记忆功能随之全部失效。
 - **为什么扫日志查不出来**：被拒的行在 encode 阶段就抛错，**根本写不进会话日志**——「扫当前 v4 日志、0 处失败」这种验收方式对本题无效（本地曾据此误判为已恢复）。
-- **修法**：改用 DSH 约定的第三方形态 `plugin:meow-memory`（= 官方 v3→v4 迁移器对历史会话的改写结果：`producerKind()` 对非官方插件产出 `plugin:<包名>` 并丢弃 `plugin` 字段），并在 `dsh-llm` 的 `MessageSourceMap` 上做声明合并登记自己的 kind（与 `time-context` / `agent-instructions` 等官方生产者同款）。
-- **识别端同步**：客户端折叠、delegate 打点、host 端反思计数与 `wasDreamTurn` 统一改用 `isMeowSource` 判定，**同时接受当前形态与退役形态**——退役形态用于尚未迁移的历史日志；而迁移后的历史会话本身就是当前形态，原判定 `kind === 'plugin' && plugin === 'meow-memory'` 在迁移丢弃 `plugin` 字段后必然失配，本次一并修好。
+- **修法**：改用 DSH 约定的第三方形态 `plugin:meow-memory-next`（= 官方 v3→v4 迁移器对历史会话的改写结果：`producerKind()` 对非官方插件产出 `plugin:<包名>` 并丢弃 `plugin` 字段），并在 `dsh-llm` 的 `MessageSourceMap` 上做声明合并登记自己的 kind（与 `time-context` / `agent-instructions` 等官方生产者同款）。
+- **识别端同步**：客户端折叠、delegate 打点、host 端反思计数与 `wasDreamTurn` 统一改用 `isMeowSource` 判定，**同时接受当前形态与退役形态**——退役形态用于尚未迁移的历史日志；而迁移后的历史会话本身就是当前形态，原判定 `kind === 'plugin' && plugin === 'meow-memory-next'` 在迁移丢弃 `plugin` 字段后必然失配，本次一并修好。
 - **测试**：5 处产物形态断言随实现更新；`tests/client-fold.mjs` 新增「两种形态同判、别的插件与无关 kind 不误判」用例。
 
 ### 恢复：设置页「喵记忆」在 0.1.7 重新可见（configForms 腿，双版本兼容）
@@ -296,7 +358,7 @@
 
 ### 修复：`<style>` 标签自报家门
 
-- 0.1.6 加载器会认领无主 `<style>` 并在其他插件热替换时连坐删除，本插件的样式标签补 `data-plugin="meow-memory"` 自报家门。
+- 0.1.6 加载器会认领无主 `<style>` 并在其他插件热替换时连坐删除，本插件的样式标签补 `data-plugin="meow-memory-next"` 自报家门。
 
 
 ## v0.27.0 (2026-09-20)
@@ -315,7 +377,7 @@
 
 - **问题**：`ctx.inject(deps, cb)` 的回调**永远不会同步执行**——它等价于 `ctx.plugin({ inject, apply })`，插件体跑在异步启动的子 fiber 里（依赖是否已就绪都一样）。而 `applyInner` 在注册的下一行就做配置快照 → `settingsGet` 恒为 `undefined`，`settings.yaml` / 设置页的 user 层（不止 `dream.*`，是**所有**字段）从来没进过 resolve；`onChange` 又只打日志，所以连"重启后生效"也不成立——设置页对「影响行为」的字段等于纯展示。
 - **修法**：注册 settings 后等「设置源就绪」再 resolve——`setSource` 回填 getter 时唤醒一个就绪 Promise，resolve 前 `await Promise.race([就绪, 250ms 上限])`，且只在 `ctx.inject` 已受理时才等（服务缺失/注册失败的老宿主最多等满上限就继续走 patch 层，不会挂起）。真机上回调一个微任务内就跑完，无实际延迟。
-- **注意**：user 层以前是"死配置"，升级后**此前写下却未生效的 user 层配置会一次性生效**（例如 `dream.enabled: false` 会真的关掉 dream）。建议升级前先核对一遍 `settings.yaml` 的 `meow-memory` 段。
+- **注意**：user 层以前是"死配置"，升级后**此前写下却未生效的 user 层配置会一次性生效**（例如 `dream.enabled: false` 会真的关掉 dream）。建议升级前先核对一遍 `settings.yaml` 的 `meow-memory-next` 段。
 
 ### 英文报错文案乱码修复
 
@@ -374,14 +436,14 @@
 ### 测试
 
 - 主套件 397 passed / 0 failed；client-fold、client-delegate-notice 全通过；构建产物确认含两条分支。
-- 真机：旧宿主（dsh 0.1.1-rc.2，端口 3080）与新宿主（dsh 0.1.5-rc.1，端口 3081）设置页均可见 meow-memory 配置区，旧宿主注册不再抛错。
+- 真机：旧宿主（dsh 0.1.1-rc.2，端口 3080）与新宿主（dsh 0.1.5-rc.1，端口 3081）设置页均可见 meow-memory-next 配置区，旧宿主注册不再抛错。
 
 ## v0.25.0 (2026-09-10)
 
 ### 兼容 dsh 0.1.5：历史会话迁移器内置（Closes #13）
 
 - **历史会话打不开的根因与修复**：dsh 0.1.3-alpha.2 起的 v0→v1 会话格式迁移器对插件 source 做白名单校验（仅 kind/plugin/form/sections/summary），本插件 ≤0.24.x 写入的 `source.memory` 顶层元数据不在名单内——凡含首轮注入/关键词命中/重注入快照的历史会话在 0.1.3+ 上打开即被整体拒收（issue #13）。本版把元数据改写入 `sections` 保留节 `__meta__`（首个 section，与白名单完全合规），信息零丢失；welcome 类一次性通知的元数据本无消费者，直接移除（PR #14，作者 cuddly-guacamole）。
-- **一次性迁移内置**：插件启动时检测标记文件 `.dsh-meow/migrate-v0-state.json`（默认缺失=未迁移）：未迁移则全量扫描 `DSH_HOME/sessions`（含 archived-sessions）逐会话迁移，全部成功才置位 `migrated: true`，此后启动直接跳过；有单文件失败则不置位，下次启动自动重试。迁移全程：逐行手术式改写（不整行重序列化）、字节值与解析结构 canonical 相等才动手、每行改后 re-parse 断言无残留、原文件先镜像到 `DSH_HOME/pre-migrate-backup/`（幂等不覆盖）、tmp+rename 原子替换、零删除 API。fire-and-forget 不阻塞启动。
+- **一次性迁移内置**：插件启动时检测标记文件 `.meow-memory-next/migrate-v0-state.json`（默认缺失=未迁移）：未迁移则全量扫描 `DSH_HOME/sessions`（含 archived-sessions）逐会话迁移，全部成功才置位 `migrated: true`，此后启动直接跳过；有单文件失败则不置位，下次启动自动重试。迁移全程：逐行手术式改写（不整行重序列化）、字节值与解析结构 canonical 相等才动手、每行改后 re-parse 断言无残留、原文件先镜像到 `DSH_HOME/pre-migrate-backup/`（幂等不覆盖）、tmp+rename 原子替换、零删除 API。fire-and-forget 不阻塞启动。
 - **zstd 物理层同构**（喵猫实测踩坑后重写）：dsh 会话档案是多帧 zstd 容器（帧1=header 行、帧2+=事件批次；首帧明文必须恰一行——`assertZstdHeaderFrame`）。迁移器按帧扫描边界逐帧解压、按 dsh `encodeMaterialization` 同构重编码（header 独立成帧 + checksum），通过 841 文件物理体检与官方 v0→v1→v2 语义链抽样验证。注意：`node:zlib` 的 `zstdDecompressSync` 对多帧容器只解第一帧，勿用其做整容器解压。
 
 ### 兼容 dsh 0.1.5：设置页 API 跟随上游（PR #16，作者 ICE-CBing）
@@ -407,7 +469,7 @@
 
 - **猫猫实证踩到的坑**：3080 设置页「反思/梦境换模型」点「恢复默认」后填进去的是 `zai-coding-cn/glm-5.3-flash`——那是 `cordis.patch.yml` 里手编的装配基线值。旧实现只做"删掉 user 层字段、显示回落 base"，而 base = 出厂默认 + patch 基线，于是 patch 值被当成"默认"还给用户。猫猫原话：「设置页有恢复默认这个按钮，它的默认就不是空……我希望它默认空」。
 - **修复**：出厂默认值抽到 `src/defaults.ts`（`CONFIG_DEFAULTS` + `factoryDefaultOf`，host 与 client 共用同一份数据，避免两处默认值漂移）；「恢复默认」直接写入出厂默认值（深拷贝，数组字段安全），出厂默认缺席的字段（`promptLang`，语义=未设置）才沿用删键回落。「已覆盖」徽章同步改成"当前生效值 ≠ 出厂默认"——patch 基线的非默认值同样显示为已覆盖，与按钮语义对齐。`DEFAULT_RULES_REVIEW_DAYS` 一并迁进 defaults.ts（dream.ts re-export 保持原导入路径）。
-- **顺带修复崩溃**：`mergeConfigLayer` 漏判 `user === null`——settings.yaml 写成空段（`meow-memory:` 后无内容）会解析成 `null`，`typeof null === 'object'` 漏过类型判断后 `Object.entries(null)` 抛 TypeError，直接崩掉 applyInner（插件整块不启动）。加 `user === null` 直通 patch 层 + 回归用例。
+- **顺带修复崩溃**：`mergeConfigLayer` 漏判 `user === null`——settings.yaml 写成空段（`meow-memory-next:` 后无内容）会解析成 `null`，`typeof null === 'object'` 漏过类型判断后 `Object.entries(null)` 抛 TypeError，直接崩掉 applyInner（插件整块不启动）。加 `user === null` 直通 patch 层 + 回归用例。
 - 测试：主套件 393 项通过（新增 6 项出厂默认断言）；另有 1 项既存红灯（dream 第三轮 prompt 文案断言 vs 工作区里 in-flight 的 `dream-project-summary.md` 改动）非本次引入。
 
 ### 兼容性：实测 dsh 0.1.5-rc.1，向下兼容不变
@@ -427,7 +489,7 @@
 ### 移除独立执行，反思/梦境永远在主窗口执行
 
 - **`delegate.reflect` / `delegate.dream` 设置项整个移除**（猫猫拍板）：不再允许用户选择"独立执行"，反思轮与梦境轮永远 steer 进主窗口执行；fork 子代理执行链路（`startDelegateSubagent` / dream 组链 / 打点追加 / 子会话归档）从代码中整体拆除。历史 settings.yaml user 层残留的这两个键宽容忽略（不报错、不消费）。
-- **换模型功能保留并改走官方扩展点**：`delegate.model`（键名不变，已保存配置继续有效）配置后，反思/梦境轮的 LLM 请求经 dsh `agent/request` waterfall 覆盖 provider/model，轮次结束自动换回主模型——正常对话/工具轮零影响。判定无状态：按当前 turn 是否携带 [meow-memory-reflect]/[meow-memory-dream] 指令标记逐请求实时判定（steer 指令消息在请求前已落 log），用户中止/崩溃/热重载都不留脏覆盖；用户亲手消息引用标记文本不误伤（source.kind='user' 不判 marker）；子代理请求不覆盖。
+- **换模型功能保留并改走官方扩展点**：`delegate.model`（键名不变，已保存配置继续有效）配置后，反思/梦境轮的 LLM 请求经 dsh `agent/request` waterfall 覆盖 provider/model，轮次结束自动换回主模型——正常对话/工具轮零影响。判定无状态：按当前 turn 是否携带 [meow-memory-next-reflect]/[meow-memory-next-dream] 指令标记逐请求实时判定（steer 指令消息在请求前已落 log），用户中止/崩溃/热重载都不留脏覆盖；用户亲手消息引用标记文本不误伤（source.kind='user' 不判 marker）；子代理请求不覆盖。
 - 设置页「喵记忆」标签页：「独立执行（fork 子代理）」组替换为「整理任务模型」组，仅保留模型一项；README 中英同步改写。
 
 ### 气泡卡 dream 三态判定（v0.23.1 后增量的补记）
@@ -439,7 +501,7 @@
 ### dream 防重复烧钱加固
 
 - **windowNeedsDream 6h 冷却期**：dream 收尾后即使 last_event_time 被意外事件刷新（打点/压缩重注入/未知 bug），6h 内绝不重复自动 dream——"标记失败→重复 dream"类风险的最后防线。手动触发（/dream、memory_dream）不经此判定；error 重试不受影响（releaseDream 不写 last_dream_time）。代价：用户真实活动后的自动 dream 最多推迟到收尾+6h（保守取舍）。
-- **插件自身消息不再刷新窗口活跃度**：dream/reflect 打点（【记忆整理标记】等）与 steer 指令消息（含 [meow-memory-dream]）的 user 帧不再 touchWindow——实证打点会把 last_event_time 顶成 dream 时刻：掩盖真实活跃度，且让子代理窗口被 dream 一次就"永远年轻"不过 24h。用户亲手发的消息（source.kind='user'）绝不判 marker，防引用标记文本误伤。
+- **插件自身消息不再刷新窗口活跃度**：dream/reflect 打点（【记忆整理标记】等）与 steer 指令消息（含 [meow-memory-next-dream]）的 user 帧不再 touchWindow——实证打点会把 last_event_time 顶成 dream 时刻：掩盖真实活跃度，且让子代理窗口被 dream 一次就"永远年轻"不过 24h。用户亲手发的消息（source.kind='user'）绝不判 marker，防引用标记文本误伤。
 - **memory_dream 工具入口子代理守卫**：delegate fork 的子代理模型误调 memory_dream 时拒绝执行（与 /dream 命令守卫同语义），不进 windows 表不留痕迹；主窗口正常路径不受影响。底层 startWindowDream 的手动豁免保留。
 
 ### dream 失败语义：error 释放租约重试，不再永久吞 dream
@@ -463,7 +525,7 @@
 
 - **设置页「喵记忆」标签页**：DSH 设置页新增与「通用」「模型」平级的顶级分区（settings.section 契约，cachebilling 同款双半身）——全部 config 项图形化可改（基础/注入命中/反思/独立执行/dream/语言六组），字段级保存（settings.yaml user 层）+单项恢复默认+「默认/已覆盖」徽章；dream 峰时窗口用 "HH:MM-HH:MM" 逗号分隔文本编辑（解析校验红框提示）。层级语义：patch config=装配基线，设置页 user 层字段级覆盖（apply 时合并，dream/delegate 子对象浅合并防丢键）。保存后热重载/重启插件生效（config 在 apply 时解析，页面顶栏明示）。RPC 写入走 validateConfigUserLayer 字段级类型校验（编不过拒写）。
 - **`delegate.reflect: true`**：反思轮不再拼接进主会话（steer 的 prompt/回应/工具调用全落主 log，折叠 UI 只是视觉隐藏）——改为起一个 **fork 子代理**（dsh `subagent_fork` 同源机制）：子代理播种主会话全部已完成 turn 的 log（user 消息、assistant 回应、工具调用与结果都在），在自己独立的 session 里执行记忆整理，**主会话 log 零写入**。子代理 `origin='subagent'`，本插件注入/反思/dream 链路对它天然跳过不自循环；同会话防重入（上一轮反思未结束不重复触发）；subagents 服务不可用自动回退 steer（功能降级而非消失）。反思触发条件、反思 prompt、记忆落库路径全部不变。
-- **`delegate.dream: true`**：dream 各组同理换 fork 子代理执行——每组一个子代理（label `meow-memory dream N/M`），组完成的 done 回调链式推进下一组；DB 租约状态机（原子抢占/CAS 推进/过期补收尾）、峰时抑制、skip 豁免、手动 /dream 与 memory_dream 语义全部不变，只换执行体与驱动源（turn-stopping steer → done 回调）。某组失败（stopReason≠completed）立即按 aborted 收尾封存已写条目，不再推进。
+- **`delegate.dream: true`**：dream 各组同理换 fork 子代理执行——每组一个子代理（label `meow-memory-next dream N/M`），组完成的 done 回调链式推进下一组；DB 租约状态机（原子抢占/CAS 推进/过期补收尾）、峰时抑制、skip 豁免、手动 /dream 与 memory_dream 语义全部不变，只换执行体与驱动源（turn-stopping steer → done 回调）。某组失败（stopReason≠completed）立即按 aborted 收尾封存已写条目，不再推进。
 - **`delegate.model`**：子代理模型路由。留空=跟随主会话（请求前缀与主会话请求同源，provider prompt cache 可命中）；`'provider/model'`（dsh route 格式）指定 provider+model，`'model'` 只换 model（provider 继承父）。主会话一个 session 一个 route，拼接方案下无法单轮换模型——fork 子代理是换模型的唯一路径（issue #7 的机制解）。**换模型强制 delegate**：model 一填 reflect/dream 自动强制开启——换模型的请求是独立流命不中主模型缓存链，占主会话上下文纯亏（猫猫拍板）。
 - **主会话打点**（猫猫拍板）：delegate 模式下整理过程不进主 log，主模型对「整理发生过」无感——起子代理成功后向主会话 log append 一条极短插件标记消息（【记忆反思标记】/【记忆整理标记】，`session.append('user/message')` 纯 log 写入**不触发 LLM turn**；kind='plugin'+form='notice' → GUI 一行折叠通知、标题提取跳过）——主模型元认知知道此处整理过，后续整理以标记为界取增量。
 - **子会话收尾**：子代理会话 `origin='subagent'`，GUI 会话列表天然过滤不显示（dsh-client-ui-workspace 列表谓词实证）；settle 后再写 `workspace.archiveSession(childId)` 持久化归档集合双保险（host 无删除 API，成果在 memory.db，log 文件留存无害）。某组失败（stopReason≠completed）立即按 aborted 收尾封存已写条目，不再推进。
@@ -484,9 +546,9 @@
 
 ### 前端连接池修复：dream-events SSE → 全页共享轮询（2026-09-05）
 
-- **根因**：dream-icon / dream-skip / delegate-notice 三个客户端管理器各自开一条 `EventSource('/meow-memory/dream-events')`——单页 3 条 HTTP/1.1 长连接，加上 DSH 官方 events.mux/events.host 两条 ws，同源浏览器每域 6 连接池被占满：同源第二个标签页与刷新被饿死（「第二个窗口打不开 / 刷新打不开 / 越来越卡」，3080/3081 皆然）。
+- **根因**：dream-icon / dream-skip / delegate-notice 三个客户端管理器各自开一条 `EventSource('/meow-memory-next/dream-events')`——单页 3 条 HTTP/1.1 长连接，加上 DSH 官方 events.mux/events.host 两条 ws，同源浏览器每域 6 连接池被占满：同源第二个标签页与刷新被饿死（「第二个窗口打不开 / 刷新打不开 / 越来越卡」，3080/3081 皆然）。
 - **药方**：三管理器的 EventSource 全部移除，新增共享模块 `client-dream-events.ts`——全页一个 60s 轮询（dreamed-sessions + skip-dreams 各一次 GET）对上轮快照做 diff，产出与旧 SSE 'dream' 帧同语义的增量事件（dreamed/dreaming/active + skip/unskip）；首轮静默建基线（存量状态不作为增量重放）。各管理器挂载时的 refresh() 全量对账保留，首屏即时性不变；订阅归零自动停表。
-- **取舍**：状态翻转延迟从实时变为 ≤60s（dream 本为小时级低频信号，UI 无感）；host `/meow-memory/dream-events` SSE 路由保留（向后兼容，现无客户端连接）。单页长连接 5 → 2。
+- **取舍**：状态翻转延迟从实时变为 ≤60s（dream 本为小时级低频信号，UI 无感）；host `/meow-memory-next/dream-events` SSE 路由保留（向后兼容，现无客户端连接）。单页长连接 5 → 2。
 
 ## v0.22.0 (2026-08-30)
 
@@ -519,7 +581,7 @@
 ## v0.19.0 (2026-08-28)
 
 ### prompt 文案外置 + 语言开关（海外用户 issue 驱动）
-- **prompt 文案全部外置为数据文件**：`src/prompts/zh/` 9 个槽位（system-guide / reflect / dream-header / dream-atomic / dream-topic / dream-project-summary / welcome-guide / labels 23 键 / tools 43 键），运行时读取——改文案 = 改文件，下一轮反思/dream 即生效，无需改代码；新增 `prompt-loader`（逐槽位三级 fallback：实例覆盖 `homedir/.dsh-meow/prompts/<lang>/` → 内置语言包 → 内置 zh；占位符填充用 replaceAll 函数形式防 `$` 序列陷阱）。
+- **prompt 文案全部外置为数据文件**：`src/prompts/zh/` 9 个槽位（system-guide / reflect / dream-header / dream-atomic / dream-topic / dream-project-summary / welcome-guide / labels 23 键 / tools 43 键），运行时读取——改文案 = 改文件，下一轮反思/dream 即生效，无需改代码；新增 `prompt-loader`（逐槽位三级 fallback：实例覆盖 `homedir/.meow-memory-next/prompts/<lang>/` → 内置语言包 → 内置 zh；占位符填充用 replaceAll 函数形式防 `$` 序列陷阱）。
 - **新增 config `promptLang`**（默认 zh；README 强调首次使用必须显式配置——记忆条目语言必须与 BM25 分词器一致，否则检索命中率崩）；传递链路归零：`setPromptLang` 进程级设一次，全部调用点签名零改动。
 - **BM25 分词语言分支**：zh = 汉字相邻 bigram（原逻辑不变），其他语言 = ASCII 整词基线——词形归一化/stemming 留给语言包贡献者（`src/prompts/README.md` 有扩展点指引）。
 - **首次欢迎引导**：promptLang 未配置时，插件生效后第一条真实用户消息注入 `welcome-guide` 设置任务——AI 只依据用户消息判断语言（防呆：明确禁止以 system prompt/工具描述/文件语言为依据，不确定必须问用户）→ 改 patch → 热重载 → 告知用户；记账走 sessions accessed 伪 id `__welcomeGuide__`（不被压缩释放清除，每会话至多一次），显式配置后永久短路。
@@ -531,7 +593,7 @@
 ### 会话列表「跳过」图标：月牙+斜杠（用户拍板）
 - 左侧会话列表状态槽位新增第三态：被「跳过梦境整理记忆」的会话显示**静音灰「月牙+斜杠」**——macOS 勿扰图标同款：实心月牙被斜杠穿过并留缝（SVG mask 挖缝，单色下依然可读；每次生成随机 mask id，会话列表多图标并存互不污染）。取消跳过后自动回落回原淡黄小月牙。
 - 三态优先级：**呼吸灯（dream 进行中）> 跳过 > 已整理月牙**——进行中的 dream 不打断是既有语义，跳过只压过"已整理"的停驻月亮。
-- 数据零 host 改动：dream 图标管理器自己 GET `/meow-memory/skip-dreams` 对账 + 消费既有 SSE 的 `skip`/`unskip` 事件（此前这两个事件对它是"未知状态"会误删月亮，现改为独立分支处理）；新增 `mergeIconStates` 纯函数合并两路状态。
+- 数据零 host 改动：dream 图标管理器自己 GET `/meow-memory-next/skip-dreams` 对账 + 消费既有 SSE 的 `skip`/`unskip` 事件（此前这两个事件对它是"未知状态"会误删月亮，现改为独立分支处理）；新增 `mergeIconStates` 纯函数合并两路状态。
 - 「…」菜单里跳过项的小图标随状态翻转：菜单项是动作按钮，图标画「点击后将变成的状态」——「跳过梦境整理记忆」配月牙+斜杠（点下去就静音）、「取消跳过」配实心月牙（点下去就恢复），与标签动词呼应（首版画当前状态被用户实测纠正）。
 - **注入时灵时不灵根因修复（用户实测驱动）**：行选择器原来用 `[class$="_sessionRow"]` 结尾匹配——dsh 行类按 clsx 顺序拼接（`sessionRow, selected, menuOpen…`），当前选中会话常驻 `_selected` 尾随类，结尾匹配必然失配 → 对选中会话点「…」永远捕获不到 session id、注入被跳过。改为子串匹配 `[class*=`；注入身份升级为确定性锚点：菜单打开期间 dsh Rows 给行挂 `menuOpen` 类，直接读该行 fiber key 得 id（pointerdown 时间窗降级为兜底）；自愈从「仅标记过的菜单」扩展为「凡有菜单开着就收敛」（防抖），迟挂载/模板晚到/项被冲掉统一覆盖；portal 容器复用时发现绑定别会话的残留注入项即拆掉重注。dream 图标行扫描选择器同款修复（选中行不再暂时丢月亮）。
 - 新增测试：mergeIconStates 三态优先级 ×4 + skipped 图标放置/翻转/内联/移除 ×4 + SVG mask 唯一性 ×1 + 菜单图标方向 ×3 + 选择器语义/menuOpen 锚点/注入幂等与防串味 ×13。
@@ -554,7 +616,7 @@
 - 语义边界：只挡**自动**触发；`/dream` 命令与 `memory_dream` 工具手动触发不受限；进行中的 dream 不打断；崩溃残留租约的正常补收尾也不受影响（防僵尸租约堵死后续手动触发）。
 - 持久化：memory.db 新增 `dream_skip` 表（按会话 id），跨重启生效；3080/3081 双实例共享同一 memory.db，跳过状态天然双端一致。
 - 客户端注入（零 dsh 改动）：pointerdown 捕获阶段经 fiber 记录目标会话 → 只认该次点击后 1.5s 内新挂载的 portal 菜单 → cloneNode 克隆兄弟菜单项像素级对齐 + 月牙图标；点击 capture 截停不进 React 委托，不会误触原生三项也不会关菜单。菜单被 React 重渲染冲掉时自动补插（幂等）。
-- 数据同步：GET/POST `/meow-memory/skip-dreams`（全量对账 + toggle）；切换经既有 SSE 通道推 `skip`/`unskip`，同实例多标签页即时同步；跨实例浏览器标签靠重连对账补齐。
+- 数据同步：GET/POST `/meow-memory-next/skip-dreams`（全量对账 + toggle）；切换经既有 SSE 通道推 `skip`/`unskip`，同实例多标签页即时同步；跨实例浏览器标签靠重连对账补齐。
 - 已知限制：键盘 ↑↓ 导航只走原生三项，不含本项（鼠标优先功能）。
 - 新增 14 条测试（skip 表读写往返/幂等 ×5 + client 文案翻转/目标捕获/fiber 空防护/叶子替换 ×9），host 250 全绿。
 
@@ -616,7 +678,7 @@
 
 ### 会话列表"已 dream"小月牙图标（用户拍板）
 - 左侧会话列表中，dream 整理过记忆且之后无新对话新信息的会话行最左侧显示 10px 静态小月牙（与 dsh 状态点同尺寸/同配色体系，无动画）。**dsh 本体零改动**。
-- 数据**事件驱动无轮询**：host 新增 `/meow-memory/dream-events` SSE 长连接（dream 完成推 `dreamed:true`、会话有新活动推 `dreamed:false`）+ `/meow-memory/dreamed-sessions` 全量快照（client 挂载/断线重连时对账一次）；dream 完成判定 = windows 表 `last_dream_time` 非空且之后无活动。
+- 数据**事件驱动无轮询**：host 新增 `/meow-memory-next/dream-events` SSE 长连接（dream 完成推 `dreamed:true`、会话有新活动推 `dreamed:false`）+ `/meow-memory-next/dreamed-sessions` 全量快照（client 挂载/断线重连时对账一次）；dream 完成判定 = windows 表 `last_dream_time` 非空且之后无活动。
 - 行定位读 React 18 fiber（`__reactFiber$` 内部属性，DevTools 同款机制）拿行渲染 key = session id——精确匹配，不依赖标题；找不到 fiber 静默降级。
 - 双实例限制：SSE 只在当前实例广播，跨实例的 dream 完成靠断线重连/挂载对账补齐。
 - 测试：`collectDreamStates`（test.mjs，dreamed/dreaming 双态）+ `readSessionId`/`applyDreamIcons`（新 tests/client-dream-icon.mjs，14 断言）。

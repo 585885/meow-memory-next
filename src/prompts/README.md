@@ -1,6 +1,6 @@
 # Prompt language packs
 
-meow-memory 的 prompt 文案（v0.19.0+）是**数据文件，不是代码**：一个语言一个子目录，运行时读取。添加一门语言不需要改任何代码、不需要重新编译——翻译文件、跑自查、提 PR，就完成了。
+meow-memory-next 的 prompt 文案（v0.19.0+）是**数据文件，不是代码**：一个语言一个子目录，运行时读取。添加一门语言不需要改任何代码、不需要重新编译——翻译文件、跑自查、提 PR，就完成了。
 
 Prompt texts are **data files, not code**: one directory per language, read at runtime. Adding a language = translating files + one green self-check + a PR. No code changes, no rebuild.
 
@@ -40,7 +40,7 @@ src/prompts/
 
 ## Resolution order / 读取顺序（per slot, 逐槽位）
 
-1. Instance overrides: `<home>/.dsh-meow/prompts/<lang>/<slot>.md` — users may override just the slots they care about
+1. Instance overrides: `<home>/.meow-memory-next/prompts/<lang>/<slot>.md` — users may override just the slots they care about
 2. Built-in pack: `lib/prompts/<lang>/<slot>.md`
 3. Fallback: built-in `zh/`（最终兜底）
 

@@ -1,10 +1,10 @@
 /**
- * meow-memory — dream 状态信号（host 端）。
+ * meow-memory-next — dream 状态信号（host 端）。
  *
  * 会话列表"已 dream"小月牙图标的数据面（用户拍板 2026-08-19）：
- * - 全量快照：GET /meow-memory/dreamed-sessions → { sessionIds, dreamingIds }
+ * - 全量快照：GET /meow-memory-next/dreamed-sessions → { sessionIds, dreamingIds }
  *   （client 挂载/重连时拉一次）；
- * - 增量信号：/meow-memory/dream-events 是 SSE 长连接，dream 开始推 dreaming、
+ * - 增量信号：/meow-memory-next/dream-events 是 SSE 长连接，dream 开始推 dreaming、
  *   dream 完成推 dreamed、会话有新活动推 active——事件驱动，无轮询。
  *
  * 判定：
@@ -44,14 +44,14 @@ export type DreamState = 'dreamed' | 'dreaming'
 
 /**
  * 收集全部会话的 dream 状态（全量快照用）。
- * 按 cwd 去重打开记忆库；某工作区没有记忆库（.dsh-meow/memory.db 不存在）直接跳过，
+ * 按 cwd 去重打开记忆库；某工作区没有记忆库（.meow-memory-next/memory.db 不存在）直接跳过，
  * 绝不新建空库；单个工作区库损坏只跳过该工作区，不抛。
  * @param sessions - 全部会话（sessionPersistence.list() 结果；0.1.2- 扁平 / 0.1.3+ 快照两种形状都收）。
- * @param dir - 记忆库目录名（默认 .dsh-meow）。
+ * @param dir - 记忆库目录名（默认 .meow-memory-next）。
  * @returns { dreamed, dreaming } 两个会话 id 数组（可能包含传入列表之外的 id——
  *   windows 表记录过该工作区所有会话；client 按行实际 id 比对，多余的自动忽略）。
  */
-export function collectDreamStates(sessions: ReadonlyArray<PersistedSessionLike>, dir = '.dsh-meow'): { dreamed: string[]; dreaming: string[] } {
+export function collectDreamStates(sessions: ReadonlyArray<PersistedSessionLike>, dir = '.meow-memory-next'): { dreamed: string[]; dreaming: string[] } {
   const dreamed: string[] = []
   const dreaming: string[] = []
   const opened = new Set<string>()

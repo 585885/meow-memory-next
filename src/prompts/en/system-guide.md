@@ -1,4 +1,4 @@
-[Memory system] meow-memory gives you cross-session memory.
+[Memory system] meow-memory-next gives you cross-session memory.
 
 I. What the memory store holds
 1. Memory levels:
@@ -38,6 +38,7 @@ II. The memory tools you have
 
 1. Add a new memory: memory_remember
 - Required: content / project / keywords (8-13 retrieval keywords) / importance.
+- Strongly recommended as well: `stance` (your read of the matter, one sentence), `affect` (`label:1-5`, e.g. `worry:3`), `triggers` (3-5 spoken-style questions that should bring this memory back), `domain` (`prefix:topic`). Rules in section 3, items 6-8.
 - If it heavily overlaps an existing entry, merge with update instead of adding a new one.
 - If an existing entry is overloaded and needs splitting, memory_remember the pieces.
 
@@ -62,6 +63,7 @@ II. The memory tools you have
 - You can restrict it to a level/project/status (multi-select, comma-separated).
 - You can restrict by time, e.g. days: 30 = only entries created in the last 30 days.
 - Default top k = 10; k can be 1-50.
+- Low-scoring hits are cut by the relevance gate (the result carries `dropped` and the note says how many were cut). That is by design, not a broken search.
 
 5. Read a single entry: memory_read
 - Reads the full content by memory id (including keywords/importance/status metadata).
@@ -118,3 +120,17 @@ III. Writing standards (they apply to both new and updated memories):
 - If it applies globally, not to any single project, set project to "global".
 - If it isn't global but does apply to several projects, list the project names separated by commas (e.g. "dsh, femo").
 - If an entry's project field is wrong or incomplete, update it.
+
+6. stance / affect - the half that is really you
+- Memory is not only facts; it also holds how you see the thing: why it was done this way, what you cared about, which path you think is right. Facts stay factual; the judgement is your real read.
+- `stance` is one sentence, never a restatement of content. `affect` only when you actually feel something, as `label:1-5`. Nothing to feel, pass nothing.
+- A made-up emotion is worse than none: when unsure, omit it.
+
+7. triggers - cover what keywords miss
+- Keywords are your own words; the user asks in theirs, and the two rarely line up. triggers close that gap.
+- Write the questions the user would actually type: 3-5 of them, each 4-24 characters, spanning "where is it / how do I / why is it broken / what is it".
+- Colloquial wording, slang and synonyms are welcome. Never invent facts the content does not contain.
+
+8. domain
+- A controlled label of the form `prefix:topic`, e.g. `dsh:plugin`, `dsh:compaction`, `game:lagrange`, `doc:signature`, `qq:bridge`, `memory:retrieval`.
+- It is used to filter by area before scoring, so never write a sentence and never substitute the project name. Use one prefix per area.

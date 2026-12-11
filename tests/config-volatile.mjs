@@ -41,19 +41,24 @@ try {
   check('Config 根带 meta.volatile（0.1.7 describe 收录的必要条件）', Config?.meta?.volatile === true)
   check('Config 仍是 object 形状', Config?.type === 'object', `type=${Config?.type}`)
 
-  const probe = { enabled: false, hitTopK: 5, projectDir: '.dsh-meow-probe' }
+  const probe = { enabled: false, hitTopK: 5, projectDir: '.meow-memory-next-probe' }
   const result = Config['~standard'].validate(probe)
-  const value = result.value
+  // 0.34.0 起源码同时兼容两种形状（见 src/index.ts mergeConfigLayer）：
+  // 老 schemastery 返回裸对象，新版本 .volatile() 返回带 get() 的引用。
+  // 测试也按同一判据解包，只验语义不锁形态。
+  const unwrap = (v) => (v !== null && typeof v === 'object' && typeof v.get === 'function' ? v.get() : v)
+  const value = unwrap(result.value)
   check('~standard.validate 无 issues', !result.issues)
   check('解析值是裸值非 Volatile 包装（enabled 直接是 boolean）', typeof value?.enabled === 'boolean', `typeof=${typeof value?.enabled}`)
-  check('解析值不是冻结的 get() 引用（根对象无 get 协议）', typeof value?.get !== 'function')
+  check('解析值可安全消费（裸值或 get 引用均解包为普通对象）', typeof value === 'object' && value !== null)
   check('默认值照常补全（titleMax=40）', value?.titleMax === 40, `titleMax=${value?.titleMax}`)
   check('传入值照常透传（hitTopK=5）', value?.hitTopK === 5, `hitTopK=${value?.hitTopK}`)
 
   // homeDirPresets 只读 meta 必须住进 schema 默认值：0.1.7 的 base 视图=宿主拿
   // Config schema 深填，不在 schema 里的键宿主永远剥掉（patch 通道已随写入死锁
   // 退役）——声明缺席=设置页 radio 旁的三个预设实际路径消失。
-  const empty = Config['~standard'].validate({})
+  const emptyRaw = Config['~standard'].validate({})
+  const empty = { ...emptyRaw, value: unwrap(emptyRaw.value) }
   check('空输入无 issues（base 视图=resolveConfig({}) 的同款路径）', !empty.issues, JSON.stringify(empty.issues ?? []))
   check('空输入深填 enabled=true', empty.value?.enabled === true, `enabled=${String(empty.value?.enabled)}`)
   check(

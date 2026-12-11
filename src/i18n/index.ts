@@ -1,5 +1,5 @@
 /**
- * meow-memory — i18n 公共入口（client 端 UI/UX 文案）。
+ * meow-memory-next — i18n 公共入口（client 端 UI/UX 文案）。
  *
  * 用法：
  *   import { t } from './i18n/index.js'          // 渲染/应用时取文案

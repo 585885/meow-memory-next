@@ -11,7 +11,7 @@ function turnLoc(turn) {
 function stepLoc(turn, step) {
   return { kind: 'step', turn: { turn }, step: { step } }
 }
-function contextNode(key, text, loc, source = { kind: 'plugin', plugin: 'meow-memory' }) {
+function contextNode(key, text, loc, source = { kind: 'plugin', plugin: 'meow-memory-next' }) {
   return {
     key, kind: 'context', location: loc,
     data: { source, content: [{ type: 'text', text }] },
@@ -51,8 +51,8 @@ function check(name, cond) {
   if (!cond) failures++
 }
 
-const REFLECT = '[meow-memory-reflect]\n反思 prompt...'
-const DREAM = '[meow-memory-dream]\n整理指令...'
+const REFLECT = '[meow-memory-next-reflect]\n反思 prompt...'
+const DREAM = '[meow-memory-next-dream]\n整理指令...'
 
 // ---- 1. 识别 + 范围 + 计数（RunningToolCall 形态） ----
 console.log('=== 1. 反思轮识别/范围/计数 ===')
@@ -121,7 +121,7 @@ console.log('=== 3. 状态判定 ===')
   check('settled → done', mk('settled').status === 'done')
 }
 
-// ---- 4. dream 变体 + unresolved 跳过 + 非 meow-memory 不管 ----
+// ---- 4. dream 变体 + unresolved 跳过 + 非 meow-memory-next 不管 ----
 console.log('=== 4. dream / unresolved / 外来 context ===')
 {
   const nodes = new Map([
@@ -185,11 +185,11 @@ console.log('=== 7. 并行 memory_remember 计数 ===')
 // ---- 8. 异常快照防护：节点缺 location 不抛（GitHub issue #2 回归） ----
 console.log('=== 8. 缺 location 防护 ===')
 {
-  // 无 location 的 meow-memory context 节点（旧运行时/异常快照可能吐出），
+  // 无 location 的 meow-memory-next context 节点（旧运行时/异常快照可能吐出），
   // 且排在正常节点之前：修复前 turnOf() 读 location.kind 直接炸掉整轮渲染。
   const badCtx = {
     key: 'bad-ctx', kind: 'context',
-    data: { source: { kind: 'plugin', plugin: 'meow-memory' }, content: [{ type: 'text', text: REFLECT }] },
+    data: { source: { kind: 'plugin', plugin: 'meow-memory-next' }, content: [{ type: 'text', text: REFLECT }] },
   }
   const nodes = new Map([
     ['bad-ctx', badCtx],
@@ -221,7 +221,7 @@ console.log('=== 9. computeInjectionGroups ===')
   const LEGACY_EN_FIRST = `${EN_FIRST}\n===== END OF LONG-TERM MEMORY =====\n\nThis turn's user prompt:\n\nHello legacy`
   const PLAIN = '普通消息没有注入'
   const snapshotSource = (text, meta) => ({
-    kind: 'plugin', plugin: 'meow-memory', form: 'snapshot',
+    kind: 'plugin', plugin: 'meow-memory-next', form: 'snapshot',
     memory: meta,
     sections: [{ name: '长期记忆', text }],
   })
@@ -238,7 +238,7 @@ console.log('=== 9. computeInjectionGroups ===')
     ['u-plain', userNode('u-plain', turnLoc(8), [{ type: 'text', text: PLAIN }])],
     ['u-img', userNode('u-img', turnLoc(9), [{ type: 'text', text: LEGACY_HIT }, { type: 'image', attachment: {} }])],
     ['ctx-other', contextNode('ctx-other', SNAPSHOT_FIRST, turnLoc(10), { kind: 'plugin', plugin: 'other', form: 'snapshot', sections: [] })],
-    ['ctx-welcome', contextNode('ctx-welcome', '【meow-memory 首次设置】', turnLoc(11), { kind: 'plugin', plugin: 'meow-memory', form: 'notice', memory: { kind: 'welcome' }, sections: [] })],
+    ['ctx-welcome', contextNode('ctx-welcome', '【meow-memory-next 首次设置】', turnLoc(11), { kind: 'plugin', plugin: 'meow-memory-next', form: 'notice', memory: { kind: 'welcome' }, sections: [] })],
   ])
   const order = ['ctx-first', 'u-first', 'ctx-hit', 'u-hit', 'ctx-en-first', 'ctx-en-hit', 'u-legacy-first', 'u-legacy-hit', 'u-legacy-en', 'u-plain', 'u-img', 'ctx-other', 'ctx-welcome']
   const s = snapshot(order, nodes, () => [])

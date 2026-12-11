@@ -1,5 +1,5 @@
 /**
- * meow-memory — pacote de texto de interface em português do Brasil.
+ * meow-memory-next — pacote de texto de interface em português do Brasil.
  *
  * Mesmo conjunto de chaves do en.ts (fonte da verdade em keys.ts); o serviço de
  * locale do DSH cai para o inglês em qualquer chave ausente, então este pacote
@@ -53,11 +53,11 @@ export const ptBr: Record<UiKey, string> = {
   // ── aba de configurações ──────────────────────────────────────────────────
   'settings.title': 'Meow memory',
   'settings.summary':
-    'Todas as configurações do plugin de memória entre sessões. As mudanças ficam nas configurações do DSH (campo a campo; "Restaurar padrão" volta ao padrão de fábrica do plugin e ignora a base do patch); para valer, é preciso recarregar a quente ou reiniciar o plugin meow-memory.',
-  'settings.loading': 'Carregando a configuração do meow-memory…',
+    'Todas as configurações do plugin de memória entre sessões. As mudanças ficam nas configurações do DSH (campo a campo; "Restaurar padrão" volta ao padrão de fábrica do plugin e ignora a base do patch); para valer, é preciso recarregar a quente ou reiniciar o plugin meow-memory-next.',
+  'settings.loading': 'Carregando a configuração do meow-memory-next…',
   'settings.unavailable': 'Esta conexão não permite gravar configurações (só conexões locais de loopback podem editar).',
   'settings.readonly': 'Esta conexão é somente leitura (gravar configurações é limitado a conexões locais de loopback).',
-  'settings.saved': 'Salvo ✓ passa a valer após recarregar a quente ou reiniciar o plugin meow-memory',
+  'settings.saved': 'Salvo ✓ passa a valer após recarregar a quente ou reiniciar o plugin meow-memory-next',
   'settings.badge.override': 'Alterado',
   'settings.badge.default': 'Padrão',
   'settings.reset': 'Restaurar padrão',
@@ -73,6 +73,7 @@ export const ptBr: Record<UiKey, string> = {
   'settings.group.privacy': 'Privacidade',
   'settings.group.delegate': 'Modelo das tarefas de consolidação',
   'settings.group.dream': 'Consolidação ociosa (dream)',
+  'settings.group.evolve': 'Auto-evolução (gravar skills)',
   'settings.group.language': 'Idioma',
   'settings.group.storage': 'Diretórios e migração',
   'settings.field.enabled.label': 'Chave geral',
@@ -120,6 +121,10 @@ export const ptBr: Record<UiKey, string> = {
   'settings.field.dream.timeZone.hint': 'As janelas de pico são calculadas neste fuso fixo (independente do relógio do sistema)',
   'settings.field.dream.rulesReviewDays.label': 'Dias anti-churn das regras',
   'settings.field.dream.rulesReviewDays.hint': 'Regras estáveis com updated_at mais antigo que esses dias ficam fora da 1ª rodada do dream; 0 = sem filtro',
+  'settings.field.evolve.enabled.label': 'Destilação de skills (4ª rodada do dream)',
+  'settings.field.evolve.enabled.hint': 'Grava as lições reutilizáveis coletadas na reflexão como arquivos de skill reais (<homeDir>/skills/<slug>/SKILL.md); desligado, o dream roda só as três primeiras rodadas',
+  'settings.field.evolve.maxPerRound.label': 'Máximo de skills por rodada',
+  'settings.field.evolve.maxPerRound.hint': 'Quantos arquivos de skill uma rodada de evolução pode gravar (0-10, padrão 2); as candidatas restantes ficam para o próximo dream',
   'settings.field.promptLang.label': 'Idioma dos prompts e da busca',
   'settings.field.promptLang.hint':
     "Vazio = zh por padrão (sessões que nunca configuraram recebem um guia de primeira vez); 'en' = pacote inglês embutido. O idioma da interface não tem relação — ele segue a configuração de idioma do DSH. O idioma precisa ser o mesmo em que você fala, senão a taxa de acerto das palavras-chave cai",

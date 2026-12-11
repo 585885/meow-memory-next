@@ -1,9 +1,9 @@
 /**
- * meow-memory — 反思轮折叠：纯计算逻辑（与 DOM 无关，可单测）。
+ * meow-memory-next — 反思轮折叠：纯计算逻辑（与 DOM 无关，可单测）。
  *
  * 识别：会话快照 chat 节点里 kind='context'（或被改标成 'turn-trigger' 的同一条，
  * 见 isMemoryPrompt 注释）且 source 由本插件生产
- * （{ kind: 'plugin:meow-memory' }；旧会话为 { kind: 'plugin', plugin: 'meow-memory' }）
+ * （{ kind: 'plugin:meow-memory-next' }；旧会话为 { kind: 'plugin', plugin: 'meow-memory-next' }）
  * 的节点 = 反思/dream 轮 prompt
  * （steer/followup 注入的 user/message 事件，非 append 改写，渲染为 context 行）。
  * 范围（2026-09-10 双形状）：
@@ -34,8 +34,8 @@ import { isMeowSource } from './source.js'
 export { setUiLocaleForTest, getUiLocale } from './i18n/index.js'
 
 /** 反思轮识别标记（与 host 端 reflect.ts / dream.ts 保持一致）。 */
-export const REFLECT_MARKER = '[meow-memory-reflect]'
-export const DREAM_MARKER = '[meow-memory-dream]'
+export const REFLECT_MARKER = '[meow-memory-next-reflect]'
+export const DREAM_MARKER = '[meow-memory-next-dream]'
 
 /** 插件 source 识别（生产端见 host 端 source.ts）。 */
 export { PLUGIN_NAME } from './source.js'
@@ -102,14 +102,14 @@ function contextText(node: ChatNode): string {
   return blocksToText((node.data as ContextLike).content ?? [])
 }
 
-/** 判定节点是否 meow-memory 注入的反思/dream prompt。
+/** 判定节点是否 meow-memory-next 注入的反思/dream prompt。
  *  宿主 dsh-client-ui-chat 的 messageDefinition：context 节点若被本轮领取/唤醒
  *  （waking = nextTurn claim 或 idleSteer），buildViewNode 会改标成 'turn-trigger'
  *  （界面即「收到执行请求」chip）。反思/dream prompt 正是靠 followup 触发新一轮的
  *  那条消息，实测走这条路径 —— 只认 'context' 时折叠锚点永远找不到、横条不出现
  *  （2026-10-08 本机复现）。'context' 仍保留：共享轮（宿主回退 steer、未领取）是原形状。
  *  #93 问题四：只认**开头 40 字符**内的标记，不做全文匹配——记忆库里只要有一条
- *  正文提到 "[meow-memory-reflect]"（比如本 issue 的讨论被记成了记忆），全文匹配
+ *  正文提到 "[meow-memory-next-reflect]"（比如本 issue 的讨论被记成了记忆），全文匹配
  *  就把整块长期记忆注入误判成反思提示词，自我毒性。真 prompt 恒以标记开头
  *  （buildReflectMessage/buildDreamMessage 均为 `${MARKER} …`）。 */
 function isMemoryPrompt(node: ChatNode): boolean {

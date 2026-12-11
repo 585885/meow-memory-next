@@ -1,6 +1,6 @@
 {
-  "name": "meow-memory",
-  "version": "0.33.3",
+  "name": "meow-memory-next",
+  "version": "0.34.1",
   "description": "Cross-session project memory for DeepSeek Harness: seven-layer SQLite memory, first-turn snapshot injection, per-message keyword hits, memory_remember/search/project tools, automatic reflection with reflection-fold UI, and idle-triggered dream consolidation (peak-hour suppressed).",
   "keywords": [
     "deepseek-harness",
@@ -28,7 +28,7 @@
   ],
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Phant0Meow/dsh-meow-memory.git"
+    "url": "git+https://github.com/585885/meow-memory-next.git"
   },
   "license": "MIT",
   "dsh": {
@@ -60,5 +60,12 @@
     "@deepseek-ai/dsh-llm": {
       "optional": true
     }
+  },
+  "author": {
+    "name": "Alisa Mikhailovna Kujou",
+    "url": "https://github.com/585885"
+  },
+  "engines": {
+    "node": ">=22.5.0"
   }
 }

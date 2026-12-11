@@ -1,17 +1,17 @@
 # Configuration reference
 
-All fields are optional (profile patch or `cordis.patch.yml`). **You don't have to hand-edit files**: the DSH settings page has a dedicated "喵记忆" tab for this plugin (peer of General/Models) where every option below is editable in place, saved per-field with one-click restore-to-default (restoring means the plugin's built-in factory default, not the patch baseline); reload/restart the meow-memory plugin after saving for changes to take effect.
+All fields are optional (profile patch or `cordis.patch.yml`). **You don't have to hand-edit files**: the DSH settings page has a dedicated "喵记忆" tab for this plugin (peer of General/Models) where every option below is editable in place, saved per-field with one-click restore-to-default (restoring means the plugin's built-in factory default, not the patch baseline); reload/restart the meow-memory-next plugin after saving for changes to take effect.
 
 ---
 
 ## Factory defaults
 
 ```yaml
-- id: meow-memory
-  name: 'meow-memory'
+- id: meow-memory-next
+  name: 'meow-memory-next'
   config:
     enabled: true             # master switch
-    projectDir: '.dsh-meow'   # memory directory, relative to the workspace
+    projectDir: '.meow-memory-next'   # memory directory, relative to the workspace
     promptLang: 'zh'          # ⚠️ set this on first use (see below)
     hitTopK: 2                # max keyword-hit entries injected per user message (fact/lesson/rules/topic)
     titleMax: 40              # guide title truncation length
@@ -58,7 +58,7 @@ All fields are optional (profile patch or `cordis.patch.yml`). **You don't have 
 | Field | Type | Default | Notes |
 |---|---|---|---|
 | `enabled` | bool | `true` | Master switch. When `false`, injection, reflection and tools are all disabled |
-| `projectDir` | string | `.dsh-meow` | Memory directory, **relative to the workspace**. The db lives at `<workspace>/<projectDir>/memory.db` |
+| `projectDir` | string | `.meow-memory-next` | Memory directory, **relative to the workspace**. The db lives at `<workspace>/<projectDir>/memory.db` |
 | `homeDir` | string | `''` (= platform user home) | **Instance-level global directory**: logs / window-index / prompts overrides / migrate state. See the table below |
 | `disabledWorkspaces` | string[] | `[]` | Workspace denylist. A matching workspace has memory **fully disabled** — reads, consolidation and writes are all refused, **including a manual `/dream`**. Meant for throwaway-task workspaces so they do not pollute the memory db |
 
@@ -68,7 +68,7 @@ All fields are optional (profile patch or `cordis.patch.yml`). **You don't have 
 |---|---|
 | `''` or omitted | The platform user home directory |
 | `'default'` | Same as above (explicit marker) |
-| `'dsh-storage'` | `<DSH home>/storages/meow-memory` |
+| `'dsh-storage'` | `<DSH home>/storages/meow-memory-next` |
 | `'plugin-root'` | `<plugin root>/storage` |
 | an absolute path | A custom directory |
 
@@ -134,7 +134,7 @@ When it is unset: the plugin runs as `zh`, and the first real user message after
 
 **On the retrieval side**: the BM25 tokenizer is language-independent since v0.20.0 (category routing) — a language mismatch between queries and stored entries no longer degrades recall; `en` additionally enables English normalization (stopword filter + Porter stemmer), so inflected queries still hit stored entries (`tokenizers` matches `tokenizer`).
 
-**Custom / community language packs**: prompt copy is data (one directory per language under `src/prompts/`, hot-read at runtime — no code changes needed). See [`src/prompts/README.md`](../src/prompts/README.md) for the contributor guide and `npm run check-lang`. Instance-level overrides: drop same-named slot files into `<home>/.dsh-meow/prompts/<lang>/` (partial overrides welcome). For another Portuguese variant, or to adjust the Portuguese copy, use that instance override layer and set `promptLang` to the same name.
+**Custom / community language packs**: prompt copy is data (one directory per language under `src/prompts/`, hot-read at runtime — no code changes needed). See [`src/prompts/README.md`](../src/prompts/README.md) for the contributor guide and `npm run check-lang`. Instance-level overrides: drop same-named slot files into `<home>/.meow-memory-next/prompts/<lang>/` (partial overrides welcome). For another Portuguese variant, or to adjust the Portuguese copy, use that instance override layer and set `promptLang` to the same name.
 
 ---
 

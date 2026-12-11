@@ -1,5 +1,5 @@
 /**
- * meow-memory v2 — SQLite 数据层。
+ * meow-memory-next v2 — SQLite 数据层。
  *
  * 每 level 一表（用户拍板：各层数据结构需求不同）：
  *   soul / user — 无特化列，少而精；
@@ -24,6 +24,11 @@ export type Level = 'soul' | 'user' | 'project' | 'fact' | 'lesson' | 'topic' | 
 export type Status = 'active' | 'archived' | 'stale'
 
 export const LEVELS: readonly Level[] = ['soul', 'user', 'project', 'fact', 'lesson', 'topic', 'rules']
+
+/** 带 project 列的层（project 必填，其余可选）：proj 索引按它判定，soul/user 没有此列。 */
+const PROJECT_FIELD_LEVELS: readonly Level[] = ['project', 'fact', 'lesson', 'topic', 'rules']
+/** 带 domain 语义、参与检索加权的层：soul/user 不进检索评分，建索引没人用。 */
+const DOMAIN_LEVELS: readonly Level[] = ['fact', 'lesson', 'topic', 'rules']
 
 /** project 子类（用户拍板）：目标概述/项目结构/技术决策/用户原话/部署与数据/进行中。 */
 export const PROJECT_SUBCATEGORIES = ['overview', 'structure', 'decisions', 'quotes', 'ops', 'todo'] as const
@@ -150,6 +155,17 @@ export interface MemoryRow {
    *  场景 jot=随手记 / reflect=反思 / dream=整理；动作 remember/update/archive/stale。
    *  只做审计展示，不参与任何运行时判定；cap 10 保第 0 条；老数据 null。 */
   editHistory_infoFrom: string | null
+  /** 泠晞对这条记忆的理解/判断/立场（一句话，可为空）。检索时参与 BM25（权重同 content），
+   *  所以要写得像「会被问到的东西」，而不是复述原文。 */
+  stance: string | null
+  /** 情绪标签 `label:intensity`（如 worry:3）：只做展示与 dream 判重，不参与打分。 */
+  affect: string | null
+  /** JSON 数组字符串（落库形态）。为什么存字符串不存数组：node:sqlite 只收基础类型，
+   *  数组得自己序列化；读回后由调用方按需 JSON.parse（bm25 的 RankDoc.triggers）。 */
+  triggers: string
+  /** 受控命名空间（dsh:插件 / 游戏:拉格朗日 / 文档:签名）：检索时整段加权 ×2。
+   *  它承担「同一批关键词在不同领域里要分开」的职责，所以必须是受控词表而非自由文本。 */
+  domain: string | null
 }
 
 export interface MemoryPatch {
@@ -164,12 +180,33 @@ export interface MemoryPatch {
   goal?: string | null
   /** editHistory_infoFrom 整列写入（追加+cap 由调用方用 appendEditEvent 算好再传）。 */
   editHistory?: string
+  /** 传 null 显式清空（与「不传=不改」区分：stance/affect/domain 三列的 null 是有效值）。 */
+  stance?: string | null
+  affect?: string | null
+  /** 数组进、JSON 字符串进库：调用方（tools/dream）按人类可读的数组写，序列化在这层收口。 */
+  triggers?: string[]
+  domain?: string | null
 }
 
 /** 时间前缀 id：base36(毫秒,9位) + '-' + 26 位随机 = 36 字符，id 排序 ≈ 创建顺序。 */
 export function newId(now = Date.now()): string {
   const t = now.toString(36).padStart(9, '0')
   return t + '-' + randomUUID().replace(/-/g, '').slice(0, 26)
+}
+
+/** triggers 的落库形态统一在这一处收口：调用方给数组（MemoryPatch 语义）、
+ *  给已序列化的字符串（行快照回写）、或给 null，都归一成 JSON 数组字符串。
+ *  坏 JSON 按空处理——triggers 只增强检索，脏数据不该让整条写入失败。 */
+export function triggersToJson(v: unknown): string {
+  if (Array.isArray(v)) return v.length > 0 ? JSON.stringify(v) : '[]'
+  if (typeof v === 'string' && v.trim() !== '') {
+    try {
+      return Array.isArray(JSON.parse(v)) ? v : '[]'
+    } catch {
+      return '[]'
+    }
+  }
+  return '[]'
 }
 
 const COMMON_COLS = `
@@ -184,7 +221,11 @@ const COMMON_COLS = `
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
   last_accessed_at INTEGER,
-  editHistory_infoFrom TEXT
+  editHistory_infoFrom TEXT,
+  stance TEXT,
+  affect TEXT,
+  triggers TEXT NOT NULL DEFAULT '[]',
+  domain TEXT
 `
 
 /** level → 建表语句（差异列按层特化）。表名来自 LEVELS 枚举，不拼外部输入。 */
@@ -207,7 +248,7 @@ const SCHEMAS: Record<Level, string> = {
 }
 
 /** 记忆库路径：workspace 是项目根（cwd），目录名单独传（防双拼）。 */
-export function memoryDbPath(workspace: string, dir = '.dsh-meow'): string {
+export function memoryDbPath(workspace: string, dir = '.meow-memory-next'): string {
   return join(workspace, dir, 'memory.db')
 }
 
@@ -284,7 +325,22 @@ export class MemoryDb {
       skip_inject INTEGER NOT NULL DEFAULT 0,
       skip_write INTEGER NOT NULL DEFAULT 0
     )`)
+    // 技能候选（反省→进化轮的待办队列）：id 用时间前缀，列表即时间序。
+    // status 只用 pending/written/rejected 三值，不建外键——候选来源可能已被清理。
+    this.db.exec(`CREATE TABLE IF NOT EXISTS skill_candidates (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      summary TEXT NOT NULL,
+      source_memory TEXT,
+      session_id TEXT,
+      status TEXT NOT NULL DEFAULT 'pending',
+      created_at INTEGER NOT NULL,
+      decided_at INTEGER
+    )`)
+    this.db.exec(`CREATE INDEX IF NOT EXISTS idx_skillcand_status ON skill_candidates(status, created_at)`)
     this.upgrade()
+    // 索引放在 upgrade 之后：老库要等它把 domain 列补出来，先建索引会因列不存在直接抛。
+    this.ensureIndexes()
   }
 
   /** 幂等升级：缺列补列；旧 UUID id 按 created_at 重排为时间前缀 id；
@@ -309,6 +365,13 @@ export class MemoryDb {
       if (!cols.has('editHistory_infoFrom')) {
         this.db.exec(`ALTER TABLE ${level} ADD COLUMN editHistory_infoFrom TEXT`)
       }
+      // v0.34.0 四列（立场/情绪/反向触发问句/领域）：老库补齐，存量行 stance/affect/domain 为 null、
+      // triggers 取默认 '[]'——语义上「没标过」就是空，不需要回填。
+      if (!cols.has('stance')) this.db.exec(`ALTER TABLE ${level} ADD COLUMN stance TEXT`)
+      if (!cols.has('affect')) this.db.exec(`ALTER TABLE ${level} ADD COLUMN affect TEXT`)
+      // SQLite 只允许 ADD COLUMN 带 NOT NULL 时同时给 DEFAULT —— 默认 '[]' 正是想要的空态。
+      if (!cols.has('triggers')) this.db.exec(`ALTER TABLE ${level} ADD COLUMN triggers TEXT NOT NULL DEFAULT '[]'`)
+      if (!cols.has('domain')) this.db.exec(`ALTER TABLE ${level} ADD COLUMN domain TEXT`)
       // 旧 UUID（不以 9 位时间前缀开头）→ 按 created_at 重写 id
       const legacy = this.p(`SELECT id FROM ${level}`).all() as Array<{ id: string }>
       for (const { id } of legacy) {
@@ -349,6 +412,24 @@ export class MemoryDb {
     }
   }
 
+  /** 索引：每条用户消息都要按 status 扫整层、dream 收尾按 source_session 扫全表、
+   *  project/domain 过滤同理——条目上量后这些全表扫描是注入链路的抖动来源。
+   *  IF NOT EXISTS 幂等：老库首次打开即补建，不额外维护 schema 版本号。 */
+  private ensureIndexes(): void {
+    for (const level of LEVELS) {
+      this.db.exec(`CREATE INDEX IF NOT EXISTS idx_${level}_status ON ${level}(status)`)
+      this.db.exec(`CREATE INDEX IF NOT EXISTS idx_${level}_src ON ${level}(source_session)`)
+      this.db.exec(`CREATE INDEX IF NOT EXISTS idx_${level}_upd ON ${level}(updated_at)`)
+      // 对不存在的列建索引会当场抛错——按层判定，别指望 IF NOT EXISTS 兜住。
+      if (PROJECT_FIELD_LEVELS.includes(level)) {
+        this.db.exec(`CREATE INDEX IF NOT EXISTS idx_${level}_proj ON ${level}(project)`)
+      }
+      if (DOMAIN_LEVELS.includes(level)) {
+        this.db.exec(`CREATE INDEX IF NOT EXISTS idx_${level}_dom ON ${level}(domain)`)
+      }
+    }
+  }
+
   /** 新库（memories 全空）判定：迁移只在库刚创建时执行一次。 */
   isFresh(): boolean {
     const row = this.p('SELECT COUNT(*) AS n FROM soul').get() as { n: number }
@@ -361,7 +442,8 @@ export class MemoryDb {
     this.db.exec(`VACUUM INTO '${target.replace(/'/g, "''")}'`)
   }
 
-  insert(row: { level: Level; content: string } & Partial<MemoryRow>): MemoryRow {
+  // triggers 入参放宽：patch 语义下是数组，行快照回写时是已序列化串，两处都在 triggersToJson 收口。
+  insert(row: { level: Level; content: string } & Partial<Omit<MemoryRow, 'triggers'>> & { triggers?: string[] | string }): MemoryRow {
     const now = Date.now()
     const full: MemoryRow = {
       id: row.id ?? newId(now),
@@ -381,15 +463,20 @@ export class MemoryDb {
       updated_at: row.updated_at ?? now,
       last_accessed_at: row.last_accessed_at ?? null,
       editHistory_infoFrom: row.editHistory_infoFrom ?? null,
+      stance: row.stance ?? null,
+      affect: row.affect ?? null,
+      // insert 的入参可能是数组也可能是已序列化串（行快照回写），统一在这里归一。
+      triggers: triggersToJson(row.triggers),
+      domain: row.domain ?? null,
     }
     this.db
       .prepare(
-        `INSERT INTO ${full.level} (id, title, content, importance, keywords, status, source_session, hit_count, created_at, updated_at, last_accessed_at, editHistory_infoFrom
+        `INSERT INTO ${full.level} (id, title, content, importance, keywords, status, source_session, hit_count, created_at, updated_at, last_accessed_at, editHistory_infoFrom, stance, affect, triggers, domain
           ${full.level === 'project' ? ', project, subcategory' : ''}
           ${full.level === 'fact' || full.level === 'lesson' || full.level === 'rules' ? ', project' : ''}
           ${full.level === 'lesson' ? ', corrected' : ''}
           ${full.level === 'topic' ? ', goal, project' : ''}
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
           ${full.level === 'project' ? ', ?, ?' : ''}
           ${full.level === 'fact' || full.level === 'lesson' || full.level === 'rules' ? ', ?' : ''}
           ${full.level === 'lesson' ? ', ?' : ''}
@@ -409,6 +496,10 @@ export class MemoryDb {
         full.updated_at,
         full.last_accessed_at,
         full.editHistory_infoFrom,
+        full.stance,
+        full.affect,
+        full.triggers,
+        full.domain,
         ...(full.level === 'project' ? [full.project ?? '', full.subcategory] : []),
         ...(full.level === 'fact' || full.level === 'lesson' || full.level === 'rules' ? [full.project] : []),
         ...(full.level === 'lesson' ? [full.corrected] : []),
@@ -463,6 +554,11 @@ export class MemoryDb {
     if (patch.subcategory !== undefined && level === 'project') push('subcategory', patch.subcategory)
     if (patch.goal !== undefined && level === 'topic') push('goal', patch.goal)
     if (patch.editHistory !== undefined) push('editHistory_infoFrom', patch.editHistory)
+    // 四列都在 COMMON_COLS 里、每层都有，不需要像 project/goal 那样按 level 判定。
+    if (patch.stance !== undefined) push('stance', patch.stance)
+    if (patch.affect !== undefined) push('affect', patch.affect)
+    if (patch.triggers !== undefined) push('triggers', triggersToJson(patch.triggers))
+    if (patch.domain !== undefined) push('domain', patch.domain)
     if (patch.project !== undefined && level === 'topic') push('project', patch.project)
     if (sets.length === 0) return false
     push('updated_at', Date.now()) // 记忆时间戳 = 最后更新时间（任何 update 都刷新）
@@ -474,7 +570,7 @@ export class MemoryDb {
     if (id.length < 36) {
       const matches = this.p(`SELECT id FROM ${level} WHERE id LIKE ?`).all(`${id}%`) as Array<{ id: string }>
       if (matches.length > 1) {
-        console.warn(`[meow-memory] update 拒绝歧义短 id：${level} 前缀 "${id}" 命中 ${matches.length} 行，请用完整 id`)
+        console.warn(`[meow-memory-next] update 拒绝歧义短 id：${level} 前缀 "${id}" 命中 ${matches.length} 行，请用完整 id`)
         return false
       }
       if (matches.length === 0) return false
@@ -553,6 +649,96 @@ export class MemoryDb {
       .get() as { run_at: number } | undefined
     if (!row) return false
     return Date.now() - row.run_at < hours * 3600_000
+  }
+
+  // ── 运维：WAL 截断与元数据瘦身（v0.34.0 性能）──────────────────────────
+
+  /** WAL 只增不减会把 -wal 撑到 GB 级（长会话实测）；dream/退出时截断一次。
+   *  失败不抛：截断是止损动作，写锁被别的实例占着就下次再说，不该打断调用方。 */
+  checkpoint(): void {
+    // 走 p() 而不是 this.db.exec：连接进入 #104 那种半死状态时，这里同样要能重连一次。
+    try {
+      this.p('PRAGMA wal_checkpoint(TRUNCATE)').all()
+    } catch {
+      /* busy 时 SQLite 不抛、只返回非零；真抛说明这次没截成，留给下一次 */
+    }
+  }
+
+  /** dream_meta 里躺过大 JSON（单条 36 万字符实测）。value 列声明 INTEGER，但 SQLite
+   *  动态类型照存字符串，所以长度必须按 `length(CAST(value AS TEXT))` 算——直接
+   *  length(value) 对数字返回位数、对字符串才返回字符数，判据会漂。
+   *  只删超限键，返回删除条数；失败不抛（瘦身不该挡住主流程）。 */
+  pruneMeta(maxChars = 20000): number {
+    try {
+      const rows = this.p('SELECT key, length(CAST(value AS TEXT)) AS n FROM dream_meta').all() as Array<{
+        key: string
+        n: number | null
+      }>
+      let removed = 0
+      for (const r of rows) {
+        if (Number(r.n ?? 0) <= maxChars) continue
+        const res = this.p('DELETE FROM dream_meta WHERE key = ?').run(r.key) as { changes: number }
+        removed += Number(res.changes ?? 0)
+      }
+      return removed
+    } catch {
+      return 0
+    }
+  }
+
+  /** dream_log 只留最近 keep 条：它只服务于「最近整理过没有」与展示，长到几十万行后
+   *  每次 ORDER BY run_at 都会变慢。id 自增即时间序，按它截断比 run_at 稳（同毫秒不歧义）。 */
+  pruneDreamLog(keep = 200): number {
+    try {
+      const res = this.p('DELETE FROM dream_log WHERE id NOT IN (SELECT id FROM dream_log ORDER BY id DESC LIMIT ?)').run(keep) as {
+        changes: number
+      }
+      return Number(res.changes ?? 0)
+    } catch {
+      return 0
+    }
+  }
+
+  // ── 技能候选（反省产出 → dream 进化轮消费，v0.34.0）────────────────────
+
+  /** 记一条「可能值得沉淀成 skill」的经验，返回新 id。去重由调用方按 name 做：
+   *  「是不是同一条经验」是语义判断，SQL 的 UNIQUE 判不出来。 */
+  addSkillCandidate(input: { name: string; summary: string; sourceMemory?: string | null; sessionId?: string | null }): string {
+    const id = newId()
+    this.p(`INSERT INTO skill_candidates (id, name, summary, source_memory, session_id, status, created_at, decided_at)
+      VALUES (?, ?, ?, ?, ?, 'pending', ?, NULL)`)
+      .run(id, input.name, input.summary, input.sourceMemory ?? null, input.sessionId ?? null, Date.now())
+    return id
+  }
+
+  /** 按状态读候选（不传=全部），新的在前——进化轮取最近 N 条即传 limit。 */
+  listSkillCandidates(status?: string, limit = 50): Array<{ id: string; name: string; summary: string; source_memory: string | null; session_id: string | null; status: string; created_at: number; decided_at: number | null }> {
+    const rows = (
+      status
+        ? this.p('SELECT * FROM skill_candidates WHERE status = ? ORDER BY created_at DESC, id DESC LIMIT ?').all(status, limit)
+        : this.p('SELECT * FROM skill_candidates ORDER BY created_at DESC, id DESC LIMIT ?').all(limit)
+    ) as Array<Record<string, unknown>>
+    return rows.map((r) => ({
+      id: String(r.id),
+      name: String(r.name),
+      summary: String(r.summary),
+      source_memory: r.source_memory == null ? null : String(r.source_memory),
+      session_id: r.session_id == null ? null : String(r.session_id),
+      status: String(r.status),
+      created_at: Number(r.created_at),
+      decided_at: r.decided_at == null ? null : Number(r.decided_at),
+    }))
+  }
+
+  /** 落定候选状态：written=已写盘 / rejected=判为不值得。回退 pending 时清 decided_at。
+   *  返回是否真改到行——false 说明候选已被清理，调用方据此别重复尝试。 */
+  setSkillCandidateStatus(id: string, status: 'pending' | 'written' | 'rejected'): boolean {
+    const res = this.p('UPDATE skill_candidates SET status = ?, decided_at = ? WHERE id = ?').run(
+      status,
+      status === 'pending' ? null : Date.now(),
+      id,
+    ) as { changes: number }
+    return Number(res.changes ?? 0) > 0
   }
 
   close(): void {
@@ -843,6 +1029,11 @@ export class MemoryDb {
       updated_at: Number(r.updated_at),
       last_accessed_at: r.last_accessed_at == null ? null : Number(r.last_accessed_at),
       editHistory_infoFrom: r.editHistory_infoFrom == null ? null : String(r.editHistory_infoFrom),
+      stance: r.stance == null ? null : String(r.stance),
+      affect: r.affect == null ? null : String(r.affect),
+      // 落库即 JSON 字符串；老行/未写过时是 '[]'，保持字符串形态交给调用方 parse。
+      triggers: typeof r.triggers === 'string' && r.triggers !== '' ? r.triggers : '[]',
+      domain: r.domain == null ? null : String(r.domain),
     }
   }
 }
@@ -852,12 +1043,12 @@ export class MemoryDb {
 const dbCache = new Map<string, MemoryDb>()
 
 /** 取工作区 DB（缓存复用）。workspace = 项目根（cwd）。 */
-export function getDb(workspace: string, dir = '.dsh-meow'): MemoryDb {
+export function getDb(workspace: string, dir = '.meow-memory-next'): MemoryDb {
   const key = `${workspace}\u0000${dir}`
   let db = dbCache.get(key)
   if (!db) {
     const path = memoryDbPath(workspace, dir)
-    // 信任门（#64）：memory.db 不存在 = 即将由本插件创建的空库。当时 .dsh-meow
+    // 信任门（#64）：memory.db 不存在 = 即将由本插件创建的空库。当时 .meow-memory-next
     // 目录为空/不存在 → 登记为「本机创建」（信任）；目录已有预置文件（PROJECT.md /
     // sessions/ / memory.db.bak 等）→ 不登记，保持未信任等 /meow-trust。
     const creating = !existsSync(path)
@@ -877,7 +1068,7 @@ export function closeAllDbs(): void {
  *  mtime 判增量（bak 不旧于数据即跳过）——WAL 模式下写入落在 -wal 文件、主库
  *  mtime 可能不动，所以取 db 与 -wal 的较新者。VACUUM INTO 不能覆盖已存在文件 →
  *  先写 .tmp 再 rename 原子替换。失败返回 false（备份是兜底措施，绝不影响主流程）。 */
-export function backupMemoryDb(workspace: string, dir = '.dsh-meow'): boolean {
+export function backupMemoryDb(workspace: string, dir = '.meow-memory-next'): boolean {
   try {
     const dbPath = memoryDbPath(workspace, dir)
     if (!existsSync(dbPath)) return false

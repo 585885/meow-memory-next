@@ -1,5 +1,5 @@
 /**
- * meow-memory — 会话菜单「记忆参与」门控（client 端，v0.16.0 跳过 dream → v0.30.0
+ * meow-memory-next — 会话菜单「记忆参与」门控（client 端，v0.16.0 跳过 dream → v0.30.0
  * 三档门控 + 面板交互，issue #38/#28）。
  *
  * 目标：左侧会话行「…」菜单里保留一项「记忆参与」（带状态后缀），点击弹出一个
@@ -378,7 +378,7 @@ export function startDreamSkipManager(): () => void {
   const handlePost = (sessionId: string, field: keyof MemoryScope, value: boolean): void => {
     void (async () => {
       try {
-        const resp = await fetch('/meow-memory/skip-dreams', {
+        const resp = await fetch('/meow-memory-next/skip-dreams', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ sessionId, field, value }),
@@ -408,7 +408,7 @@ export function startDreamSkipManager(): () => void {
   /** 全量对账（挂载/重连时）：GET 合并快照重建门控表。 */
   const refresh = async (): Promise<void> => {
     try {
-      const response = await fetch('/meow-memory/skip-dreams', { cache: 'no-store' })
+      const response = await fetch('/meow-memory-next/skip-dreams', { cache: 'no-store' })
       if (!response.ok) return
       const data = await response.json() as { sessionIds?: unknown; scopes?: unknown }
       scopes.clear()

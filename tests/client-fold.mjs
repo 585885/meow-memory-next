@@ -24,7 +24,7 @@ function turnLoc(turn) {
 function stepLoc(turn, step) {
   return { kind: 'step', turn: { turn }, step: { step } }
 }
-function contextNode(key, text, loc, source = { kind: 'plugin', plugin: 'meow-memory' }) {
+function contextNode(key, text, loc, source = { kind: 'plugin', plugin: 'meow-memory-next' }) {
   return {
     key, kind: 'context', location: loc,
     data: { source, content: [{ type: 'text', text }] },
@@ -66,8 +66,8 @@ function check(name, cond) {
   if (!cond) failures++
 }
 
-const REFLECT = '[meow-memory-reflect]\n反思 prompt...'
-const DREAM = '[meow-memory-dream]\n整理指令...'
+const REFLECT = '[meow-memory-next-reflect]\n反思 prompt...'
+const DREAM = '[meow-memory-next-dream]\n整理指令...'
 
 // ---- 1. 识别 + 范围 + 计数（RunningToolCall 形态） ----
 console.log('=== 1. 反思轮识别/范围/计数 ===')
@@ -217,7 +217,7 @@ console.log('=== 3. 状态判定 ===')
   check('settled → done', mk('settled').status === 'done')
 }
 
-// ---- 4. dream 变体 + unresolved 跳过 + 非 meow-memory 不管 ----
+// ---- 4. dream 变体 + unresolved 跳过 + 非 meow-memory-next 不管 ----
 console.log('=== 4. dream / unresolved / 外来 context ===')
 {
   const nodes = new Map([
@@ -298,11 +298,11 @@ console.log('=== 7. 并行 memory_remember 计数 ===')
 // ---- 8. 异常快照防护：节点缺 location 不抛（GitHub issue #2 回归） ----
 console.log('=== 8. 缺 location 防护 ===')
 {
-  // 无 location 的 meow-memory context 节点（旧运行时/异常快照可能吐出），
+  // 无 location 的 meow-memory-next context 节点（旧运行时/异常快照可能吐出），
   // 且排在正常节点之前：修复前 turnOf() 读 location.kind 直接炸掉整轮渲染。
   const badCtx = {
     key: 'bad-ctx', kind: 'context',
-    data: { source: { kind: 'plugin', plugin: 'meow-memory' }, content: [{ type: 'text', text: REFLECT }] },
+    data: { source: { kind: 'plugin', plugin: 'meow-memory-next' }, content: [{ type: 'text', text: REFLECT }] },
   }
   const nodes = new Map([
     ['bad-ctx', badCtx],
@@ -334,7 +334,7 @@ console.log('=== 9. computeInjectionGroups ===')
   const LEGACY_EN_FIRST = `${EN_FIRST}\n===== END OF LONG-TERM MEMORY =====\n\nThis turn's user prompt:\n\nHello legacy`
   const PLAIN = '普通消息没有注入'
   const snapshotSource = (text, meta) => ({
-    kind: 'plugin', plugin: 'meow-memory', form: 'snapshot',
+    kind: 'plugin', plugin: 'meow-memory-next', form: 'snapshot',
     memory: meta,
     sections: [{ name: '长期记忆', text }],
   })
@@ -351,7 +351,7 @@ console.log('=== 9. computeInjectionGroups ===')
     ['u-plain', userNode('u-plain', turnLoc(8), [{ type: 'text', text: PLAIN }])],
     ['u-img', userNode('u-img', turnLoc(9), [{ type: 'text', text: LEGACY_HIT }, { type: 'image', attachment: {} }])],
     ['ctx-other', contextNode('ctx-other', SNAPSHOT_FIRST, turnLoc(10), { kind: 'plugin', plugin: 'other', form: 'snapshot', sections: [] })],
-    ['ctx-welcome', contextNode('ctx-welcome', '【meow-memory 首次设置】', turnLoc(11), { kind: 'plugin', plugin: 'meow-memory', form: 'notice', memory: { kind: 'welcome' }, sections: [] })],
+    ['ctx-welcome', contextNode('ctx-welcome', '【meow-memory-next 首次设置】', turnLoc(11), { kind: 'plugin', plugin: 'meow-memory-next', form: 'notice', memory: { kind: 'welcome' }, sections: [] })],
   ])
   const order = ['ctx-first', 'u-first', 'ctx-hit', 'u-hit', 'ctx-en-first', 'ctx-en-hit', 'u-legacy-first', 'u-legacy-hit', 'u-legacy-en', 'u-plain', 'u-img', 'ctx-other', 'ctx-welcome']
   const s = snapshot(order, nodes, () => [])
@@ -398,7 +398,7 @@ console.log('=== 10. formatInjectionClock ===')
 }
 
 // ---- 11. 生产者 source 形态：当前形态与退役形态必须同判 ----
-// dsh 0.1.7 起新写入用 plugin:meow-memory（v4 拒绝退役的 plugin kind），
+// dsh 0.1.7 起新写入用 plugin:meow-memory-next（v4 拒绝退役的 plugin kind），
 // 历史会话经迁移器改写后也是同一形态；两种形态都必须被识别，否则读旧会话会丢折叠。
 console.log('=== 11. source 形态兼容 ===')
 {
@@ -410,9 +410,9 @@ console.log('=== 11. source 形态兼容 ===')
     ])
     return snapshot(['ctx-1', 'asst-1', 'tail-1'], nodes, (t) => t === 1 ? ['ctx-1', 'asst-1', 'tail-1'] : [])
   }
-  const current = computeFoldGroups(mk({ kind: 'plugin:meow-memory' }))
-  const retired = computeFoldGroups(mk({ kind: 'plugin', plugin: 'meow-memory' }))
-  check('当前形态（plugin:meow-memory）识别为反思轮', current.length === 1 && current[0].variant === 'reflect')
+  const current = computeFoldGroups(mk({ kind: 'plugin:meow-memory-next' }))
+  const retired = computeFoldGroups(mk({ kind: 'plugin', plugin: 'meow-memory-next' }))
+  check('当前形态（plugin:meow-memory-next）识别为反思轮', current.length === 1 && current[0].variant === 'reflect')
   check('退役形态（plugin + 插件名）识别为反思轮', retired.length === 1 && retired[0].variant === 'reflect')
   check('两种形态折叠结果一致', JSON.stringify(current) === JSON.stringify(retired))
   check('别的插件的 source 不误判', computeFoldGroups(mk({ kind: 'plugin', plugin: 'other-plugin' })).length === 0)
@@ -469,7 +469,7 @@ console.log('=== 6. 0.2.x：order 缺节点、getTurn 失配 ===')
       key: 'ctx-hit', kind: 'context', location: turnLoc(2),
       data: {
         source: {
-          kind: 'plugin', plugin: 'meow-memory', form: 'snapshot',
+          kind: 'plugin', plugin: 'meow-memory-next', form: 'snapshot',
           sections: [{ name: '__meta__', text: JSON.stringify({ kind: 'hit', ids: [] }) }],
         },
         content: [{ type: 'text', text: '可能相关的记忆，仅供参考：\n- 一条事实' }],
@@ -609,11 +609,11 @@ console.log('=== 14. toolCallDetail 形状容错 ===')
 console.log('=== 15. 标记头部匹配 ===')
 {
   const nodes = new Map([
-    // 命中注入里带了一条正文提到 "[meow-memory-reflect]" 的记忆（比如把本 issue 的
+    // 命中注入里带了一条正文提到 "[meow-memory-next-reflect]" 的记忆（比如把本 issue 的
     // 讨论记成了记忆）——全文 includes 会把整块判成反思提示词（自我毒性）
-    ['ctx-hit-poison', contextNode('ctx-hit-poison', '可能相关的记忆，仅供参考：\n[fact:abc] 有人在 issue 里讨论 [meow-memory-reflect] 标记的实现', turnLoc(1), { kind: 'plugin', plugin: 'meow-memory', form: 'snapshot', memory: { kind: 'hit', ids: ['abc'] }, sections: [] })],
+    ['ctx-hit-poison', contextNode('ctx-hit-poison', '可能相关的记忆，仅供参考：\n[fact:abc] 有人在 issue 里讨论 [meow-memory-next-reflect] 标记的实现', turnLoc(1), { kind: 'plugin', plugin: 'meow-memory-next', form: 'snapshot', memory: { kind: 'hit', ids: ['abc'] }, sections: [] })],
     ['u-1', userNode('u-1', turnLoc(1), [{ type: 'text', text: '你好' }])],
-    ['ctx-dream-poison', contextNode('ctx-dream-poison', '可能相关的记忆，仅供参考：\n[topic:d] 梦境整理任务用的是 [meow-memory-dream] 标记', turnLoc(2), { kind: 'plugin', plugin: 'meow-memory', form: 'snapshot', memory: { kind: 'hit', ids: ['d'] }, sections: [] })],
+    ['ctx-dream-poison', contextNode('ctx-dream-poison', '可能相关的记忆，仅供参考：\n[topic:d] 梦境整理任务用的是 [meow-memory-next-dream] 标记', turnLoc(2), { kind: 'plugin', plugin: 'meow-memory-next', form: 'snapshot', memory: { kind: 'hit', ids: ['d'] }, sections: [] })],
     ['u-2', userNode('u-2', turnLoc(2), [{ type: 'text', text: '继续' }])],
     ['ctx-real', contextNode('ctx-real', REFLECT, turnLoc(3))],
     ['asst-3', assistantNode('asst-3', turnLoc(3), 'settled')],
@@ -630,7 +630,7 @@ console.log('=== 15. 标记头部匹配 ===')
   // dream prompt 标记在开头 → 变体判 dream；正文里提到 dream 标记但开头是 reflect → 仍 reflect
   const s2nodes = new Map([
     ['ctx-d', contextNode('ctx-d', DREAM + '\n整理指令...', turnLoc(4))],
-    ['ctx-r-poison', contextNode('ctx-r-poison', REFLECT + '\n反思任务（顺带：dream 用 [meow-memory-dream] 标记）', turnLoc(5))],
+    ['ctx-r-poison', contextNode('ctx-r-poison', REFLECT + '\n反思任务（顺带：dream 用 [meow-memory-next-dream] 标记）', turnLoc(5))],
   ])
   const s2 = snapshot(['ctx-d', 'ctx-r-poison'], s2nodes, () => [])
   const groups2 = computeFoldGroups(s2)

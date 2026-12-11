@@ -28,12 +28,12 @@ if (loadCount !== 1) {
 // 执行 bundle（注册 factory）——用 new Function 隔离作用域
 new Function('window', code)(globalThis.window)
 console.log('registered factories:', [...factories.keys()])
-if (!factories.has('meow-memory')) {
-  console.error('FAIL: meow-memory factory not registered')
+if (!factories.has('meow-memory-next')) {
+  console.error('FAIL: meow-memory-next factory not registered')
   process.exit(1)
 }
 // materialize：调用 factory 模拟
-const result = factories.get('meow-memory')(requireMock)
+const result = factories.get('meow-memory-next')(requireMock)
 const names = Object.keys(result || {})
 console.log('materialized exports:', names)
 // 再执行一次 bundle（模拟重复执行场景）→ 应抛 duplicate（内核检测仍有效）

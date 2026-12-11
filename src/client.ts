@@ -1,5 +1,5 @@
 /**
- * meow-memory — 反思轮折叠 UI（client 端）。
+ * meow-memory-next — 反思轮折叠 UI（client 端）。
  *
  * 目标：记忆反思/dream 轮（prompt 注入 + 后续 think/tool call/汇报）不刷屏——
  * 折叠成一条横条（默认折叠），点击横条向下展开成一个大卡片，对话记录
@@ -8,7 +8,7 @@
  * 机制（纯插件，不改 dsh 本体）：
  * - 挂 conversation.composer.dock（随宿主形态取会话快照：0.1.2- 读 session prop，
  *   0.1.3+/0.1.5 用 useChat hook，见 MemoryFoldDock）；
- * - computeFoldGroups 从快照识别 meow-memory 注入的 context 节点及其 turn 范围；
+ * - computeFoldGroups 从快照识别 meow-memory-next 注入的 context 节点及其 turn 范围；
  * - DOM：chat 视图每个节点行有稳定 data-chat-flow-key 锚点，隐藏 + 原位插入
  *   横条锚点（细条 bar + 展开卡片 body）；展开时把原始行 cloneNode 进卡片
  *   （复用原渲染样式，克隆为静态快照，交互不复制）；
@@ -37,9 +37,9 @@ import { applySettingsPage } from './settings-page.ts'
 import { installI18n, onUiLocaleChange, t } from './i18n/index.js'
 
 /** 折叠行标记（CSS 规则隐藏）。 */
-const FOLDED_ATTR = 'data-meow-memory-folded'
-const ANCHOR_ATTR = 'data-meow-memory-anchor'
-const BODY_ATTR = 'data-meow-memory-body'
+const FOLDED_ATTR = 'data-meow-memory-next-folded'
+const ANCHOR_ATTR = 'data-meow-memory-next-anchor'
+const BODY_ATTR = 'data-meow-memory-next-body'
 const INJ_ANCHOR_ATTR = 'data-meow-injection-anchor'
 const INJ_BODY_ATTR = 'data-meow-injection-body'
 const INJ_PROMPT_ATTR = 'data-meow-injection-prompt'
@@ -348,7 +348,7 @@ function fillBody(container: HTMLElement, id: string, visible: boolean, keys: re
   // sigOf 随行文本变化 → bodySigs 失配 → 重克隆吞掉提示、填入真正文（自愈）。
   if (body.childElementCount === 0) {
     const hint = document.createElement('div')
-    hint.setAttribute('data-meow-memory-unloaded', 'true')
+    hint.setAttribute('data-meow-memory-next-unloaded', 'true')
     hint.textContent = t('fold.body.unloaded')
     hint.style.color = 'var(--dsw-alias-label-secondary, inherit)'
     hint.style.fontSize = '12px'
@@ -627,13 +627,13 @@ function applyTurnNavHiding(root: HTMLElement, memoryTurns: ReadonlySet<number>)
       const slot = btn.parentElement
       if (slot === null) continue
       if (Number.isInteger(turn) && memoryTurns.has(turn)) {
-        if (!slot.hasAttribute('data-meow-memory-nav-display')) {
-          slot.setAttribute('data-meow-memory-nav-display', slot.style.display)
+        if (!slot.hasAttribute('data-meow-memory-next-nav-display')) {
+          slot.setAttribute('data-meow-memory-next-nav-display', slot.style.display)
         }
         slot.style.display = 'none'
-      } else if (slot.hasAttribute('data-meow-memory-nav-display')) {
-        slot.style.display = slot.getAttribute('data-meow-memory-nav-display') ?? ''
-        slot.removeAttribute('data-meow-memory-nav-display')
+      } else if (slot.hasAttribute('data-meow-memory-next-nav-display')) {
+        slot.style.display = slot.getAttribute('data-meow-memory-next-nav-display') ?? ''
+        slot.removeAttribute('data-meow-memory-next-nav-display')
       }
     }
   }
@@ -778,7 +778,7 @@ export function MemoryFoldDock(props: {
   }, [])
   useLayoutEffect(() => { viewRef.current?.apply() })
 
-  return createElement('span', { ref: sentinelRef, 'data-meow-memory-dock': '', style: { display: 'none' } })
+  return createElement('span', { ref: sentinelRef, 'data-meow-memory-next-dock': '', style: { display: 'none' } })
 }
 
 /**
@@ -862,7 +862,7 @@ export function apply(ctx: any): () => void {
   try {
     installI18n(ctx)
   } catch (e) {
-    console.warn('[meow-memory] 文案层初始化失败（UI 退回默认语言）：', e)
+    console.warn('[meow-memory-next] 文案层初始化失败（UI 退回默认语言）：', e)
   }
   // 以下四个客户端子系统各自独立降级（#105）：宿主对 entry 激活失败的处理是
   // 「web boot 致命错误、应用打不开」——任何一处抛错都会连带整个应用。每个
@@ -871,7 +871,7 @@ export function apply(ctx: any): () => void {
     try {
       disposers.push(start())
     } catch (e) {
-      console.warn(`[meow-memory] ${name} 初始化失败（该功能降级，其余不受影响）：`, e)
+      console.warn(`[meow-memory-next] ${name} 初始化失败（该功能降级，其余不受影响）：`, e)
     }
   }
   // 会话列表"已 dream"小月牙：独立于 slots，直接启动（host 路由不可用时静默降级）。
@@ -887,29 +887,29 @@ export function apply(ctx: any): () => void {
   try {
     disposers.push(applySettingsPage(ctx))
   } catch (e) {
-    console.warn('[meow-memory] 设置页注册失败（不影响折叠与图标）：', e)
+    console.warn('[meow-memory-next] 设置页注册失败（不影响折叠与图标）：', e)
   }
   // CSS 常驻全局（不随组件卸载移除：折叠行的隐藏由 data 属性驱动，规则在即生效）。
   // 热重载时 dispose 不删 style，直接 append 会堆积多代规则——旧代规则（如假气泡
   // 时代的 `[data-meow-injection-prompt] > div` 背景）会以同等/更高特异性命中新 DOM
   // （操作行灰底就是这么来的）。注入前先移除本插件旧 style：任意时刻只有一份最新规则。
-  for (const stale of Array.from(document.querySelectorAll('style[data-meow-memory-css]'))) {
+  for (const stale of Array.from(document.querySelectorAll('style[data-meow-memory-next-css]'))) {
     stale.remove()
   }
   const style = document.createElement('style')
   style.dataset.meowMemoryCss = 'true'
   // 0.1.6 加载器认领无主 <style> 并在其他插件热替换时连坐删除——必须自报家门。
-  style.dataset.plugin = 'meow-memory'
+  style.dataset.plugin = 'meow-memory-next'
   style.textContent = FOLD_CSS
   document.head.appendChild(style)
   const slots = ctx?.slots
   if (slots === undefined || typeof slots.inject !== 'function') {
-    console.warn('[meow-memory] slots service unavailable; reflection folding disabled')
+    console.warn('[meow-memory-next] slots service unavailable; reflection folding disabled')
   } else {
     disposers.push(slots.inject('conversation.composer.dock', () => slots.register(
       {
         name: 'conversation.composer.dock',
-        id: 'meow-memory',
+        id: 'meow-memory-next',
         order: 90,
       },
       MemoryFoldDock,
@@ -926,7 +926,7 @@ export function apply(ctx: any): () => void {
     disposers.push(slots.inject('conversation.session.header.actions', () => slots.register(
       {
         name: 'conversation.session.header.actions',
-        id: 'meow-memory',
+        id: 'meow-memory-next',
         order: 200,
       },
       makeDelegateVanishDock(refreshSubagents),

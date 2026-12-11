@@ -1,7 +1,7 @@
 /**
- * meow-memory — 工作区记忆库信任门（issue #64）。
+ * meow-memory-next — 工作区记忆库信任门（issue #64）。
  *
- * 背景：.dsh-meow/ 住在工作区里 = 任何人都能预置。恶意仓库带一个造好的
+ * 背景：.meow-memory-next/ 住在工作区里 = 任何人都能预置。恶意仓库带一个造好的
  * memory.db（或 PROJECT.md，autoMigrate 会导入），受害者打开后首轮就把内容
  * 当「用户自己的长期记忆」注入——零交互、零提示（预置库非 isFresh，首建提示
  * 也不触发）。
@@ -11,7 +11,7 @@
  * 碰不到，不可伪造。
  *
  * 登记时机（三个）：
- * 1. 插件自己建库（getDb 发现 memory.db 不存在）且当时 .dsh-meow 目录为空/不
+ * 1. 插件自己建库（getDb 发现 memory.db 不存在）且当时 .meow-memory-next 目录为空/不
  *    存在 → 创建即登记（空库定义上不是预置的；目录已有预置文件则不登记）；
  * 2. apply 启动时从 window-index.json 播种（升级前打开过的工作区零摩擦；
  *    该文件同样在 home 目录，不可伪造）；
@@ -108,7 +108,7 @@ export function trustWorkspace(ws: string, source: TrustMarker['trustedSource'] 
   }
 }
 
-/** 建库时刻的登记判定：memory.db 不存在即将由本插件创建——当时 .dsh-meow 目录
+/** 建库时刻的登记判定：memory.db 不存在即将由本插件创建——当时 .meow-memory-next 目录
  *  为空/不存在才算「本机从零创建」；目录里已有任何文件（预置 PROJECT.md /
  *  sessions/ / memory.db.bak / 任意伪装）都不登记 → 未信任。
  *  注意本函数在 MemoryDb 构造**之后**调用（getDb 顺序），目录里必然已有刚建的
@@ -182,7 +182,7 @@ export function seedTrustedWorkspaces(
 export function trustCommandDefinition(): { name: string; description: string; handler: (invocation: unknown) => { kind: 'success' | 'error'; text: string } } {
   return {
     name: 'meow-trust',
-    description: '信任当前工作区自带的记忆库（.dsh-meow 非本机创建时,meow-memory 会暂停注入/检索/整理;执行本命令恢复,即刻生效,无需重启）。',
+    description: '信任当前工作区自带的记忆库（.meow-memory-next 非本机创建时,meow-memory-next 会暂停注入/检索/整理;执行本命令恢复,即刻生效,无需重启）。',
     handler(invocation) {
       const agent = (invocation as { agent?: { session?: { header?: { cwd?: unknown } } } })?.agent
       const cwd = agent?.session?.header?.cwd
@@ -196,7 +196,7 @@ export function trustCommandDefinition(): { name: string; description: string; h
       const ok = trustWorkspace(cwd, 'meow-trust')
       return ok
         ? { kind: 'success', text: '已信任此工作区的记忆库：注入 / 检索 / 整理 / 写入即刻恢复，无需重启。' }
-        : { kind: 'error', text: '/meow-trust 写入信任注册表失败（全局目录不可写？），请检查 meow-memory 全局目录权限。' }
+        : { kind: 'error', text: '/meow-trust 写入信任注册表失败（全局目录不可写？），请检查 meow-memory-next 全局目录权限。' }
     },
   }
 }

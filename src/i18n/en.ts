@@ -1,5 +1,5 @@
 /**
- * meow-memory — UI copy, English pack (the key-set source of truth).
+ * meow-memory-next — UI copy, English pack (the key-set source of truth).
  *
  * Every user-visible string of the client half lives here; `zh.ts` and
  * `pt-br.ts` must carry exactly the same keys (tests/client-i18n.mjs enforces
@@ -8,7 +8,7 @@
  *   inject.*    long-term-memory / keyword-hit collapse bars
  *   notice.*    delegate marker bubbles
  *   menu.*      session "…" menu items
- *   settings.*  the meow-memory settings tab
+ *   settings.*  the meow-memory-next settings tab
  *   datetime.*  our own clock label
  *
  * `{name}` placeholders are substituted by `t()`; keep them intact when
@@ -62,11 +62,11 @@ export const en: Record<UiKey, string> = {
   // ── settings tab ──────────────────────────────────────────────────────────
   'settings.title': 'Meow memory',
   'settings.summary':
-    'Every setting of the cross-session memory plugin. Changes are stored in DSH settings (per field; "Restore default" goes back to the plugin factory default and ignores the patch assembly baseline); they take effect after a hot reload or restart of the meow-memory plugin.',
-  'settings.loading': 'Loading meow-memory configuration…',
+    'Every setting of the cross-session memory plugin. Changes are stored in DSH settings (per field; "Restore default" goes back to the plugin factory default and ignores the patch assembly baseline); they take effect after a hot reload or restart of the meow-memory-next plugin.',
+  'settings.loading': 'Loading meow-memory-next configuration…',
   'settings.unavailable': 'This connection does not support settings writes (only loopback connections can edit).',
   'settings.readonly': 'This connection is read-only (settings writes are limited to loopback connections).',
-  'settings.saved': 'Saved ✓ takes effect after a hot reload or restart of the meow-memory plugin',
+  'settings.saved': 'Saved ✓ takes effect after a hot reload or restart of the meow-memory-next plugin',
   'settings.badge.override': 'Overridden',
   'settings.badge.default': 'Default',
   'settings.reset': 'Restore default',
@@ -81,6 +81,7 @@ export const en: Record<UiKey, string> = {
   'settings.group.reflect': 'Reflection',
   'settings.group.privacy': 'Privacy',
   'settings.group.delegate': 'Consolidation task model',
+  'settings.group.evolve': 'Self-evolution (write skills)',
   'settings.group.dream': 'Idle consolidation (dream)',
   'settings.group.language': 'Language',
   'settings.group.storage': 'Directories & migration',
@@ -129,6 +130,10 @@ export const en: Record<UiKey, string> = {
   'settings.field.dream.timeZone.hint': 'Peak windows are computed in this fixed timezone (independent of the system clock)',
   'settings.field.dream.rulesReviewDays.label': 'Rules anti-churn days',
   'settings.field.dream.rulesReviewDays.hint': 'Stable rules whose updated_at is older than this many days skip dream round 1; 0 = no filter',
+  'settings.field.evolve.enabled.label': 'Skill distillation (dream round 4)',
+  'settings.field.evolve.enabled.hint': 'Write reusable lessons collected by reflection into real skill files (<homeDir>/skills/<slug>/SKILL.md); off = dream runs the first three rounds only',
+  'settings.field.evolve.maxPerRound.label': 'Max skills per round',
+  'settings.field.evolve.maxPerRound.hint': 'How many skill files one evolve round may write (0-10, default 2); leftover candidates wait for the next dream',
   'settings.field.promptLang.label': 'Prompt and retrieval language',
   'settings.field.promptLang.hint':
     "Empty = zh by default (sessions that never configured it get a one-time first-run guide); 'en' = built-in English pack. The UI language is unrelated — that follows the DSH language setting. The language must match the one you speak, or keyword hit rates drop",

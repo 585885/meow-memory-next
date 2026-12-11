@@ -1,5 +1,5 @@
 /**
- * meow-memory — UI 语言切换的重放注册表（client 端，v0.27.0）。
+ * meow-memory-next — UI 语言切换的重放注册表（client 端，v0.27.0）。
  *
  * 为什么需要：插件的大部分界面不是 React 渲染的，而是纯 DOM 原位插入（折叠横条、
  * 打点气泡、会话菜单项）。那些节点只在「应用一次」时写入文本，语言切换（DSH
@@ -37,7 +37,7 @@ export function replayUiForLocale(): void {
     try {
       fn()
     } catch (error) {
-      console.error('[meow-memory] UI 语言重放失败：', error)
+      console.error('[meow-memory-next] UI 语言重放失败：', error)
     }
   }
 }

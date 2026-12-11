@@ -23,9 +23,9 @@ const host = await import(pathToFileURL(hostRequire.resolve('@deepseek-ai/dsh-ap
 const temp = mkdtempSync(join(tmpdir(), 'meow-host-peers-'))
 const home = join(temp, 'home')
 const profileDir = join(home, 'profiles', 'test')
-const pluginDir = join(profileDir, 'node_modules', 'meow-memory')
+const pluginDir = join(profileDir, 'node_modules', 'meow-memory-next')
 const probeDir = join(profileDir, 'node_modules', 'meow-host-probe')
-const previousHome = process.env.MEOW_MEMORY_HOME
+const previousHome = process.env.MEOW_MEMORY_NEXT_HOME
 let ctx
 try {
   mkdirSync(pluginDir, { recursive: true })
@@ -33,15 +33,15 @@ try {
   cpSync(join(source, 'lib'), join(pluginDir, 'lib'), { recursive: true })
   cpSync(join(source, 'package.json'), join(pluginDir, 'package.json'))
   writeFileSync(join(profileDir, 'package.json'), JSON.stringify({ private: true,
-    dependencies: { 'meow-memory': 'file:./node_modules/meow-memory', 'meow-host-probe': 'file:./node_modules/meow-host-probe' },
+    dependencies: { 'meow-memory-next': 'file:./node_modules/meow-memory-next', 'meow-host-probe': 'file:./node_modules/meow-host-probe' },
     dsh: { profile: { bundles: [] } } }))
   writeFileSync(join(probeDir, 'package.json'), JSON.stringify({ name: 'meow-host-probe', version: '1.0.0', type: 'module', main: 'index.js' }))
   writeFileSync(join(probeDir, 'index.js'), `
 import assert from 'node:assert/strict'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
-import * as meow from 'meow-memory'
+import * as meow from 'meow-memory-next'
 export function apply(ctx) {
-  assert.equal(meow.name, 'meow-memory')
+  assert.equal(meow.name, 'meow-memory-next')
   assert.equal(typeof meow.apply, 'function')
   assert.ok(meow.Config)
   const workspace = ${JSON.stringify(temp)}
@@ -55,7 +55,7 @@ export function apply(ctx) {
       assert.deepEqual({...message, id: undefined}, {...expected, id: undefined})
       assert.equal(message.role, 'user')
       assert.equal(typeof message.id, 'string')
-      assert.equal(message.source.kind, 'plugin:meow-memory')
+      assert.equal(message.source.kind, 'plugin:meow-memory-next')
       assert.ok(message.content[0].text.length > 0)
       for (const value of [message, message.content, message.content[0], message.source]) assert.ok(Object.isFrozen(value))
     }
@@ -71,7 +71,7 @@ export function apply(ctx) {
   assert.notEqual(plain.status, 0, 'Isolated plugin unexpectedly loads without the Host')
   assert.match(plain.stderr, /ERR_MODULE_NOT_FOUND/)
   assert.match(plain.stderr, /@deepseek-ai\/dsh-llm/)
-  process.env.MEOW_MEMORY_HOME = join(temp, 'memory')
+  process.env.MEOW_MEMORY_NEXT_HOME = join(temp, 'memory')
   let prepare
   let profile
   if (typeof host.loadProfileDirectory === 'function') {
@@ -97,7 +97,7 @@ export function apply(ctx) {
   console.log('PASS: DSH', hostManifest.version, 'loads isolated plugin and preserves message contracts without a profile dsh-llm copy')
 } finally {
   await ctx?.fiber.dispose()
-  if (previousHome === undefined) delete process.env.MEOW_MEMORY_HOME
-  else process.env.MEOW_MEMORY_HOME = previousHome
+  if (previousHome === undefined) delete process.env.MEOW_MEMORY_NEXT_HOME
+  else process.env.MEOW_MEMORY_NEXT_HOME = previousHome
   rmSync(temp, { recursive: true, force: true })
 }

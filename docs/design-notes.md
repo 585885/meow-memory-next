@@ -1,6 +1,6 @@
 # Design notes
 
-Why meow-memory is built the way it is. These are the trade-offs and the pitfalls hit along the way — not a feature list.
+Why meow-memory-next is built the way it is. These are the trade-offs and the pitfalls hit along the way — not a feature list.
 
 ---
 
@@ -11,7 +11,7 @@ Why meow-memory is built the way it is. These are the trade-offs and the pitfall
 | Static memory manual (data overview + tool usage + writing guidelines) | A fixed section of the **system prompt** | Constant text, so it **cannot break the LLM provider's KV/context cache** |
 | Dynamic content (full soul/user, design principles, memory guide) | **Prefix of the first user message** | The content varies per workspace; putting it in the system prompt would invalidate the cache every time |
 
-The static section is named `meow-memory:guide`, **order 130, right after the `tool:*` guidance sections**, registered once with constant text.
+The static section is named `meow-memory-next:guide`, **order 130, right after the `tool:*` guidance sections**, registered once with constant text.
 
 The memory itself is inserted as an **independent plugin snapshot message** ahead of the real user message and **never rewrites the user prompt**.
 
@@ -140,7 +140,7 @@ The reason: replacing the whole slot desyncs React's virtual DOM — the next co
 
 Row targeting also needs **zero dsh changes**: it reads the React 18 fiber (`__reactFiber$` internal property) to get the row's render key = session id, **without relying on title matching**.
 
-Data flows through a page-wide shared **60s polling diff** (v0.23.0 connection-pool fix, replacing the former SSE stream): one GET each against `/meow-memory/dreamed-sessions` and `/meow-memory/skip-dreams`; `state:'dreaming'` when a dream starts, `state:'dreamed'` when it finishes, `state:'active'` when a session gets new activity, and `state:'skip'/'unskip'` when the skip flag flips; the client reconciles once on mount.
+Data flows through a page-wide shared **60s polling diff** (v0.23.0 connection-pool fix, replacing the former SSE stream): one GET each against `/meow-memory-next/dreamed-sessions` and `/meow-memory-next/skip-dreams`; `state:'dreaming'` when a dream starts, `state:'dreamed'` when it finishes, `state:'active'` when a session gets new activity, and `state:'skip'/'unskip'` when the skip flag flips; the client reconciles once on mount.
 
 ---
 
@@ -160,13 +160,13 @@ When it cannot be resolved (the instance override layer's `labels.md` is an olde
 
 ## 15. Why external memory libraries require a trust gate (#64)
 
-Housing the memory db inside the workspace is the product's core design (the workspace carries its memory); the corollary is that **anyone can pre-seed a `.dsh-meow`**. A malicious repo carrying a crafted `memory.db` (or a `PROJECT.md`, which autoMigrate would import) gets its content spliced into the `===== Long-term memory ===== / About the user` block on the victim's first message — the **highest-trust framing in the whole plugin**. Attacker text is laundered into "words the user actually said", with zero interaction (it fires automatically on the first message) and zero notice (a pre-seeded db is not `isFresh`, so the first-create notice never fires). The host does not gate AGENTS.md-style project files either, but the model knows those are third-party project content; this channel carries a far stronger disguise, and it is one we built and can close.
+Housing the memory db inside the workspace is the product's core design (the workspace carries its memory); the corollary is that **anyone can pre-seed a `.meow-memory-next`**. A malicious repo carrying a crafted `memory.db` (or a `PROJECT.md`, which autoMigrate would import) gets its content spliced into the `===== Long-term memory ===== / About the user` block on the victim's first message — the **highest-trust framing in the whole plugin**. Attacker text is laundered into "words the user actually said", with zero interaction (it fires automatically on the first message) and zero notice (a pre-seeded db is not `isFresh`, so the first-create notice never fires). The host does not gate AGENTS.md-style project files either, but the model knows those are third-party project content; this channel carries a far stronger disguise, and it is one we built and can close.
 
 **The criterion: a machine-local registry, and nothing else.** `<global home>/trusted-workspaces/<hash-of-normalised-path>.json` — outside the workspace, out of reach for repo authors, not forgeable. Any marker inside the workspace (seen files, db fields) can be pre-seeded along with the malicious library and is therefore unusable.
 
 **Three registration points cover every legitimate flow:**
 
-1. **Trust at creation** (getDb sees no memory.db → the plugin is about to create an empty one): but only if the `.dsh-meow` directory was empty or absent at that moment — the "PROJECT.md only, no db" attack would otherwise slip through creation-trust plus autoMigrate; a non-empty directory (the ignore set covers only runtime residue like memory.db*/dream-debug.log) is not registered;
+1. **Trust at creation** (getDb sees no memory.db → the plugin is about to create an empty one): but only if the `.meow-memory-next` directory was empty or absent at that moment — the "PROJECT.md only, no db" attack would otherwise slip through creation-trust plus autoMigrate; a non-empty directory (the ignore set covers only runtime residue like memory.db*/dream-debug.log) is not registered;
 2. **Upgrade seeding** (at apply, read `window-index.json` and register every workspace listed): that file also lives in the global home — unforgeable — and its semantics are exact: "actually opened on this machine before the upgrade" = a library from the trusted era; existing users never notice;
 3. **The `/meow-trust` command** (human confirmation): the single interaction point for new machines / restored backups / hand-copied directories; writes the registry and takes effect immediately (every gate is a live check, no restart).
 

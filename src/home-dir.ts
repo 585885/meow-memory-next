@@ -5,8 +5,8 @@
  * 唯一状态口：模块级 active。全部读写方经 activeHomeDir() 动态取，**不许**再写死
  * homedir()——设置页保存（onChange）或 apply 解析配置后调 switchHomeDir() 热切换，
  * 下一笔写即落新目录，dsh 主进程不重启、插件不重载。
- * 默认=平台用户主目录（os.homedir() 跨平台：Windows=C:\Users\<u>\.dsh-meow，
- * mac=/Users/<u>/.dsh-meow，其余类推）。
+ * 默认=平台用户主目录（os.homedir() 跨平台：Windows=C:\Users\<u>\.meow-memory-next，
+ * mac=/Users/<u>/.meow-memory-next，其余类推）。
  *
  * 安全红线（用户拍板 2026-09-24）：
  * - 迁移绝不删除旧目录——跨盘复制后旧目录原样保留，提示用户确认后手动删；
@@ -18,15 +18,15 @@ import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-export const DEFAULT_HOME_DIR = join(homedir(), '.dsh-meow')
+export const DEFAULT_HOME_DIR = join(homedir(), '.meow-memory-next')
 
 /**
- * 环境变量兜底入口（MEOW_MEMORY_HOME，绝对路径）：0.1.7 设置页真机断点
- * （describe 不列出 meow-memory 命名空间，写入必被拒——2026-09-25 实证）期间
+ * 环境变量兜底入口（MEOW_MEMORY_NEXT_HOME，绝对路径）：0.1.7 设置页真机断点
+ * （describe 不列出 meow-memory-next 命名空间，写入必被拒——2026-09-25 实证）期间
  * 的替代通道，在 dsh 启动脚本里设一行即生效，不依赖设置写入链路。
  */
 function envHomeDir(): string | undefined {
-  const v = process.env.MEOW_MEMORY_HOME?.trim()
+  const v = process.env.MEOW_MEMORY_NEXT_HOME?.trim()
   if (v === undefined || v === '') return undefined
   const r = resolve(v)
   if (r === dirname(r) || r === resolve(homedir())) return undefined // 盘根/主目录本身：拒
@@ -35,11 +35,11 @@ function envHomeDir(): string | undefined {
 
 /** home-dir 指针（#70）：memory_home 切换只改进程内 active，重启即回退——切换成功时
  *  在稳定位置（$DSH_HOME/storages/，不随目录搬走）落一份指针，启动时读回。
- *  优先级：显式配置 > MEOW_MEMORY_HOME env > 指针 > 平台默认——env 是显式部署意图，
+ *  优先级：显式配置 > MEOW_MEMORY_NEXT_HOME env > 指针 > 平台默认——env 是显式部署意图，
  *  压过指针；指针只兜「工具切过、无配置」的常规路径。文件缺失/损坏/目标已删/非法
  *  路径一律静默回退，绝不影响启动。 */
 function homePointerFile(): string {
-  return join(dshHomeDir(), 'storages', 'meow-memory-home.json')
+  return join(dshHomeDir(), 'storages', 'meow-memory-next-home.json')
 }
 
 function readHomePointer(): string | undefined {
@@ -87,13 +87,13 @@ export function pluginRootDir(): string {
 export function homeDirPresets(): Record<string, string> {
   return {
     default: DEFAULT_HOME_DIR,
-    'dsh-storage': join(dshHomeDir(), 'storages', 'meow-memory'),
+    'dsh-storage': join(dshHomeDir(), 'storages', 'meow-memory-next'),
     'plugin-root': join(pluginRootDir(), 'storage'),
   }
 }
 
 /** homeDir 配置 → 绝对路径（唯一解析口）。手编 settings.yaml / 设置页 user 层都经此。
- *  优先级：显式配置（预设/自定义绝对路径）> MEOW_MEMORY_HOME env > 平台默认。
+ *  优先级：显式配置（预设/自定义绝对路径）> MEOW_MEMORY_NEXT_HOME env > 平台默认。
  *  非法自定义（空、相对路径、盘根、用户主目录本身）一律回落——迁移动作会把文件
  *  搬进目标，指向根级目录太危险，宁可不切。 */
 export function resolveHomeDir(value: unknown): string {

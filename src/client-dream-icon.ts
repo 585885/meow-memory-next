@@ -1,5 +1,5 @@
 /**
- * meow-memory — 会话列表 dream 小月牙图标（client 端，用户拍板 2026-08-19）。
+ * meow-memory-next — 会话列表 dream 小月牙图标（client 端，用户拍板 2026-08-19）。
  *
  * 目标：左侧会话列表中，dream 整理过记忆且之后无新对话新信息的会话行显示
  * 淡黄色静态小月牙；dream 轮进行中显示白→金呼吸灯月牙（与 dsh 状态点并存，
@@ -11,8 +11,8 @@
  * 2026-09-06 修复）。
  *
  * 数据（2026-09-05 连接池修复：SSE 长连接 → 共享 60s 轮询 diff）：
- * - 挂载时 GET /meow-memory/dreamed-sessions 全量对账一次
- *   （{ sessionIds: 已整理, dreamingIds: 进行中 }）+ GET /meow-memory/skip-dreams
+ * - 挂载时 GET /meow-memory-next/dreamed-sessions 全量对账一次
+ *   （{ sessionIds: 已整理, dreamingIds: 进行中 }）+ GET /meow-memory-next/skip-dreams
  *   （{ sessionIds: 已跳过 }，v0.18.0 起；
  * - 增量经 subscribeDreamEvents（client-dream-events.ts 全页共享轮询）：dream
  *   开始推 state:'dreaming'、dream 完成推 state:'dreamed'、会话有新活动推
@@ -225,7 +225,7 @@ export function startDreamIconManager(): () => void {
   /** 拉跳过集合快照（路由不可用时静默保持现状）。 */
   const refreshSkips = async (): Promise<void> => {
     try {
-      const response = await fetch('/meow-memory/skip-dreams', { cache: 'no-store' })
+      const response = await fetch('/meow-memory-next/skip-dreams', { cache: 'no-store' })
       if (!response.ok) return
       const data = await response.json() as { sessionIds?: unknown; scopes?: unknown }
       skippedIds.clear()
@@ -248,7 +248,7 @@ export function startDreamIconManager(): () => void {
   /** 全量对账（挂载/重连时各一次）：拉 dreamed-sessions + skip-dreams 快照并重放。 */
   const refresh = async (): Promise<void> => {
     try {
-      const response = await fetch('/meow-memory/dreamed-sessions', { cache: 'no-store' })
+      const response = await fetch('/meow-memory-next/dreamed-sessions', { cache: 'no-store' })
       if (!response.ok) return
       const data = await response.json() as { sessionIds?: unknown; dreamingIds?: unknown }
       dreamStates.clear()
@@ -290,7 +290,7 @@ export function startDreamIconManager(): () => void {
   const style = document.createElement('style')
   style.dataset.meowDreamIconCss = 'true'
   // 0.1.6 加载器认领无主 <style> 并在其他插件热替换时连坐删除——必须自报家门。
-  style.dataset.plugin = 'meow-memory'
+  style.dataset.plugin = 'meow-memory-next'
   style.textContent = ICON_CSS
   document.head.appendChild(style)
 

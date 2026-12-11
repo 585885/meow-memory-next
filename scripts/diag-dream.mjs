@@ -10,7 +10,7 @@ function shortSessionId(sid) {
 }
 
 const WS = 'D:\\myFiles\\dsh'
-const DIR = '.dsh-meow'
+const DIR = '.meow-memory-next'
 const now = Date.now()
 const db = getDb(WS, DIR)
 

@@ -1,5 +1,5 @@
 /**
- * meow-memory v2 测试（无 LLM、无 harness）。
+ * meow-memory-next v2 测试（无 LLM、无 harness）。
  * 部分 1：模块级（db / migrate / inject / reflect / bm25）。
  * 部分 2：apply 级（mock ctx：工具注册、pre-step 注入、turn-stopping 反思、disabled）。
  * 用法：node test.mjs（先 build）
@@ -92,14 +92,14 @@ import {
 
 // ── 信任门测试隔离（#64）─────────────────────────────────────────────────────
 // apply() 会启用工作区信任门并在 activeHomeDir 写注册表；applyInner 无 homeDir 配置
-// 时 switchHomeDir 的回落链读 MEOW_MEMORY_HOME / DSH_HOME——全部指向临时目录，测试
-// 绝不触真实 ~/.dsh-meow（历史教训：首次接入时 apply 用例把 seed 标记写进了真实
+// 时 switchHomeDir 的回落链读 MEOW_MEMORY_NEXT_HOME / DSH_HOME——全部指向临时目录，测试
+// 绝不触真实 ~/.meow-memory-next（历史教训：首次接入时 apply 用例把 seed 标记写进了真实
 // 全局目录）。memory_home 的两块用例自行管理 env 并断言「env 缺席时回落平台默认」，
 // 进出那些块时由块内暂存/恢复（见各块注释）。
-const savedTestEnvHome = process.env.MEOW_MEMORY_HOME
+const savedTestEnvHome = process.env.MEOW_MEMORY_NEXT_HOME
 const savedTestDshHome = process.env.DSH_HOME
 const meowTestHome = mkdtempSync(join(tmpdir(), 'meow-test-home-'))
-process.env.MEOW_MEMORY_HOME = meowTestHome
+process.env.MEOW_MEMORY_NEXT_HOME = meowTestHome
 process.env.DSH_HOME = join(meowTestHome, 'dsh-home')
 mkdirSync(process.env.DSH_HOME, { recursive: true })
 
@@ -133,7 +133,7 @@ db.insert({ level: 'user', content: '用户偏好中文交流，先备份再改�
 db.insert({ level: 'project', content: 'femGen 集成 dsh 插件的设计定稿', project: 'femo', title: 'femGen 集成' })
 db.insert({ level: 'fact', content: 'Node v22 自带 node:sqlite 可用', project: 'dsh' })
 db.insert({ level: 'lesson', content: '每轮注入没意义，模型能看见上下文', corrected: 1 })
-db.insert({ level: 'topic', content: '【起因】重构记忆插件【经过】设计讨论【结果】未定', title: 'meow-memory 重构', goal: '让记忆插件 v2 上线' })
+db.insert({ level: 'topic', content: '【起因】重构记忆插件【经过】设计讨论【结果】未定', title: 'meow-memory-next 重构', goal: '让记忆插件 v2 上线' })
 check('six levels insert', db.count('soul') === 1 && db.count('user') === 1 && db.count('project') === 1 &&
   db.count('fact') === 1 && db.count('lesson') === 1 && db.count('topic') === 1 && db.count('rules') === 0)
 const found = db.findById(s1.id)
@@ -206,7 +206,7 @@ check('update by prefix', db.update('topic', topicId.slice(0, 8), { status: 'act
   // 不应看到「content 必填」这类后置报错。registerMemoryTools 从 lib 导入收集工具。
   const mod = await import('./lib/index.js')
   const registered = []
-  mod.registerMemoryTools((t) => registered.push(t), '.dsh-meow')
+  mod.registerMemoryTools((t) => registered.push(t), '.meow-memory-next')
   const byName = Object.fromEntries(registered.map((t) => [t.name, t]))
   const exec = (sid) => ({ agent: { session: { header: { id: sid ?? 'win-normal', cwd: wsT } } } })
   const searchErr = await byName.memory_search.execute({ query: 'x' }, exec('win-ro')).then(() => null, (e) => e)
@@ -228,7 +228,7 @@ check('update by prefix', db.update('topic', topicId.slice(0, 8), { status: 'act
 {
   const mod = await import('./lib/index.js')
   const withPrivacy = []
-  mod.registerMemoryTools((t) => withPrivacy.push(t), '.dsh-meow', { privacy: true })
+  mod.registerMemoryTools((t) => withPrivacy.push(t), '.meow-memory-next', { privacy: true })
   const rememberOn = withPrivacy.find((t) => t.name === 'memory_remember')
   const updateOn = withPrivacy.find((t) => t.name === 'memory_update')
   const redLine = String(rememberOn?.description ?? '').includes('隐私红线')
@@ -236,7 +236,7 @@ check('update by prefix', db.update('topic', topicId.slice(0, 8), { status: 'act
   check('privacy: on → update 描述含红线句', String(updateOn?.description ?? '').includes('隐私红线'))
   check('privacy: on → 红线句为独立一行（描述尾部 \\n 拼接）', String(rememberOn?.description ?? '').endsWith('其余照常记录。') && String(rememberOn?.description ?? '').includes('\n隐私红线'))
   const without = []
-  mod.registerMemoryTools((t) => without.push(t), '.dsh-meow')
+  mod.registerMemoryTools((t) => without.push(t), '.meow-memory-next')
   const rememberOff = without.find((t) => t.name === 'memory_remember')
   check('privacy: off（默认）→ 描述不含红线句', !String(rememberOff?.description ?? '').includes('隐私红线'))
   check('privacy: off → 工具注册数不变（opts 兼容旧两参调用）', without.length === 7)
@@ -380,7 +380,7 @@ check('check gate passes after interval', dbW.claimCheckGate(0) === true)
 {
   const cfgR = { enabled: true, idleMinutes: 180, checkMinutes: 15, suppressWindows: [], suppressLeadMinutes: 15, timeZone: 'Asia/Shanghai', rulesReviewDays: 2 }
   const wsR = mkdtempSync(join(tmpdir(), 'mm-resume-'))
-  const dbR = getDb(wsR, '.dsh-meow')
+  const dbR = getDb(wsR, '.meow-memory-next')
   const widR = 'win-resume-1'
   dbR.touchWindow(widR, wsR, Date.now() - 4 * 3600_000) // 空闲 4h，need=true
   dbR.insert({ level: 'fact', content: '恢复后要整理的记忆', project: 'dsh', source_session: widR, created_at: 100 })
@@ -394,26 +394,26 @@ check('check gate passes after interval', dbW.claimCheckGate(0) === true)
     if (name === 'sessionController') return { resolveAgent: async (id) => { resolvedId = id; return { agent: resumedAgent } } }
     return undefined
   } }
-  await resumeAndDream(ctxR, widR, wsR, '.dsh-meow', undefined, cfgR)
+  await resumeAndDream(ctxR, widR, wsR, '.meow-memory-next', undefined, cfgR)
   check('resume: agent restored → dream started (steered + lease)', steered.length === 1 && dbR.getDreamLease(widR) !== null)
   check('resume: ordinary-session owner receives the exact id', resolvedId === widR)
   check('resume: raw factory is never called', rawResumes === 0)
   const unavailableId = 'win-resume-no-owner'
   dbR.touchWindow(unavailableId, wsR, Date.now() - 4 * 3600_000)
-  await resumeAndDream({ get: () => undefined }, unavailableId, wsR, '.dsh-meow', undefined, cfgR)
+  await resumeAndDream({ get: () => undefined }, unavailableId, wsR, '.meow-memory-next', undefined, cfgR)
   check('resume: missing controller and agents service skips safely', rawResumes === 0 && dbR.getDreamLease(unavailableId) === null)
 
   const wsR2 = mkdtempSync(join(tmpdir(), 'mm-resume-fail-'))
-  const dbR2 = getDb(wsR2, '.dsh-meow')
+  const dbR2 = getDb(wsR2, '.meow-memory-next')
   const widR2 = 'win-resume-2'
   dbR2.touchWindow(widR2, wsR2, Date.now() - 4 * 3600_000)
   dbR2.insert({ level: 'fact', content: '恢复失败窗口的记忆', project: 'dsh', source_session: widR2, created_at: 100 })
   const ctxR2 = { get: (name) => (name === 'sessionController' ? { resolveAgent: async () => ({ error: { message: 'session file gone' } }) } : undefined) }
-  await resumeAndDream(ctxR2, widR2, wsR2, '.dsh-meow', undefined, cfgR)
+  await resumeAndDream(ctxR2, widR2, wsR2, '.meow-memory-next', undefined, cfgR)
   check('resume: failure degrades silently (no lease, no throw)', dbR2.getDreamLease(widR2) === null)
 
   const wsR3 = mkdtempSync(join(tmpdir(), 'mm-resume-dedup-'))
-  const dbR3 = getDb(wsR3, '.dsh-meow')
+  const dbR3 = getDb(wsR3, '.meow-memory-next')
   const widR3 = 'win-resume-3'
   dbR3.touchWindow(widR3, wsR3, Date.now() - 4 * 3600_000)
   dbR3.insert({ level: 'fact', content: '防重入窗口的记忆', project: 'dsh', source_session: widR3, created_at: 100 })
@@ -421,23 +421,23 @@ check('check gate passes after interval', dbW.claimCheckGate(0) === true)
   let releaseResume
   const gate = new Promise((r) => { releaseResume = r })
   const ctxR3 = { get: (name) => (name === 'sessionController' ? { resolveAgent: async () => { resumeCalls++; await gate; return { agent: resumedAgent } } } : undefined) }
-  const p1 = resumeAndDream(ctxR3, widR3, wsR3, '.dsh-meow', undefined, cfgR)
-  const p2 = resumeAndDream(ctxR3, widR3, wsR3, '.dsh-meow', undefined, cfgR)
+  const p1 = resumeAndDream(ctxR3, widR3, wsR3, '.meow-memory-next', undefined, cfgR)
+  const p2 = resumeAndDream(ctxR3, widR3, wsR3, '.meow-memory-next', undefined, cfgR)
   releaseResume()
   await Promise.all([p1, p2])
   check('resume: in-flight dedup (single resume call)', resumeCalls === 1)
 
   // not-found 退避（2026-09-05）：跨实例/已删除窗口的 resume 永久失败，6h 内不再重试
   const wsR4 = mkdtempSync(join(tmpdir(), 'mm-resume-backoff-'))
-  const dbR4 = getDb(wsR4, '.dsh-meow')
+  const dbR4 = getDb(wsR4, '.meow-memory-next')
   const widR4 = 'win-resume-backoff-1'
   dbR4.touchWindow(widR4, wsR4, Date.now() - 4 * 3600_000)
   dbR4.insert({ level: 'fact', content: 'not-found 退避窗口的记忆', project: 'dsh', source_session: widR4, created_at: 100 })
   let resumeCalls4 = 0
   const ctxR4 = { get: (name) => (name === 'sessionController' ? { resolveAgent: async () => { resumeCalls4++; return { error: { message: 'session "win-resume-backoff-1" not found' } } } } : undefined) }
-  await resumeAndDream(ctxR4, widR4, wsR4, '.dsh-meow', undefined, cfgR)
+  await resumeAndDream(ctxR4, widR4, wsR4, '.meow-memory-next', undefined, cfgR)
   check('resume: not-found degrades silently (no lease)', dbR4.getDreamLease(widR4) === null && resumeCalls4 === 1)
-  await resumeAndDream(ctxR4, widR4, wsR4, '.dsh-meow', undefined, cfgR)
+  await resumeAndDream(ctxR4, widR4, wsR4, '.meow-memory-next', undefined, cfgR)
   check('resume: not-found backed off (no retry within window)', resumeCalls4 === 1)
   dbR4.close()
   rmSync(wsR4, { recursive: true, force: true })
@@ -448,7 +448,7 @@ check('check gate passes after interval', dbW.claimCheckGate(0) === true)
   const ws = mkdtempSync(join(tmpdir(), 'mm-legacy-resume-'))
   const savedHome = process.env.DSH_HOME
   process.env.DSH_HOME = join(ws, 'host-home')
-  const db = getDb(ws, '.dsh-meow')
+  const db = getDb(ws, '.meow-memory-next')
   const cfg = { enabled: true, idleMinutes: 180, checkMinutes: 15, suppressWindows: [], suppressLeadMinutes: 15, timeZone: 'UTC', rulesReviewDays: 2 }
   const options = []
   const steered = []
@@ -461,7 +461,7 @@ check('check gate passes after interval', dbW.claimCheckGate(0) === true)
   try {
     const defaultId = 'legacy-default-route'
     window(defaultId)
-    await resumeAndDream(legacyCtx(async value => { options.push(value); return { agent: agent(defaultId), dispose() {} } }, () => ({ provider: 'deepseek-official', model: 'deepseek-flash' })), defaultId, ws, '.dsh-meow', undefined, cfg)
+    await resumeAndDream(legacyCtx(async value => { options.push(value); return { agent: agent(defaultId), dispose() {} } }, () => ({ provider: 'deepseek-official', model: 'deepseek-flash' })), defaultId, ws, '.meow-memory-next', undefined, cfg)
     check('legacy resume: exact session id and default route passed to agents service', options[0].resumeSessionId === defaultId && options[0].agentOptions?.provider === 'deepseek-official' && options[0].agentOptions?.model === 'deepseek-flash')
     check('legacy resume: handle unwrapped and cold dream started', steered.length === 1 && db.getDreamLease(defaultId) !== null)
 
@@ -475,7 +475,7 @@ check('check gate passes after interval', dbW.claimCheckGate(0) === true)
       // Separate zstd frames match the persisted append-only session container.
       writeFileSync(join(folder, filename), Buffer.concat([zstdCompressSync(event('older-model')), zstdCompressSync(event('latest-model') + '{"type":"request/header"}\n')]))
       let received
-      await resumeAndDream(legacyCtx(async value => { received = value; return agent(id) }, () => { throw new Error('default selection must not run for a recorded route') }), id, ws, '.dsh-meow', undefined, cfg)
+      await resumeAndDream(legacyCtx(async value => { received = value; return agent(id) }, () => { throw new Error('default selection must not run for a recorded route') }), id, ws, '.meow-memory-next', undefined, cfg)
       check(`legacy resume: ${root} uses last valid recorded route before defaults`, received?.agentOptions?.provider === 'recorded-provider' && received?.agentOptions?.model === 'latest-model')
       check(`legacy resume: ${root} direct agent starts dream`, db.getDreamLease(id) !== null)
     }
@@ -483,15 +483,15 @@ check('check gate passes after interval', dbW.claimCheckGate(0) === true)
     const noRouteId = 'legacy-no-route'
     window(noRouteId)
     let noRouteOptions
-    await resumeAndDream(legacyCtx(async value => { noRouteOptions = value; return agent(noRouteId) }), noRouteId, ws, '.dsh-meow', undefined, cfg)
+    await resumeAndDream(legacyCtx(async value => { noRouteOptions = value; return agent(noRouteId) }), noRouteId, ws, '.meow-memory-next', undefined, cfg)
     check('legacy resume: no route preserves prior bare resume behavior', noRouteOptions?.resumeSessionId === noRouteId && !('agentOptions' in noRouteOptions) && db.getDreamLease(noRouteId) !== null)
 
     const failedId = 'legacy-not-found'
     window(failedId)
     let failedCalls = 0
     const failingCtx = legacyCtx(async () => { failedCalls++; throw new Error('session not found') })
-    await resumeAndDream(failingCtx, failedId, ws, '.dsh-meow', undefined, cfg)
-    await resumeAndDream(failingCtx, failedId, ws, '.dsh-meow', undefined, cfg)
+    await resumeAndDream(failingCtx, failedId, ws, '.meow-memory-next', undefined, cfg)
+    await resumeAndDream(failingCtx, failedId, ws, '.meow-memory-next', undefined, cfg)
     check('legacy resume: not-found keeps backoff and no dream lease', failedCalls === 1 && db.getDreamLease(failedId) === null)
 
     const dedupId = 'legacy-inflight'
@@ -500,15 +500,15 @@ check('check gate passes after interval', dbW.claimCheckGate(0) === true)
     const gate = new Promise(resolve => { release = resolve })
     let calls = 0
     const dedupCtx = legacyCtx(async () => { calls++; await gate; return agent(dedupId) })
-    const first = resumeAndDream(dedupCtx, dedupId, ws, '.dsh-meow', undefined, cfg)
-    const second = resumeAndDream(dedupCtx, dedupId, ws, '.dsh-meow', undefined, cfg)
+    const first = resumeAndDream(dedupCtx, dedupId, ws, '.meow-memory-next', undefined, cfg)
+    const second = resumeAndDream(dedupCtx, dedupId, ws, '.meow-memory-next', undefined, cfg)
     release()
     await Promise.all([first, second])
     check('legacy resume: in-flight dedup preserves one resume and dream', calls === 1 && db.getDreamLease(dedupId) !== null)
 
     const subagentId = 'legacy-subagent'
     window(subagentId)
-    await resumeAndDream(legacyCtx(async () => ({ agent: { session: { header: { id: subagentId, origin: 'subagent' } } } })), subagentId, ws, '.dsh-meow', undefined, cfg)
+    await resumeAndDream(legacyCtx(async () => ({ agent: { session: { header: { id: subagentId, origin: 'subagent' } } } })), subagentId, ws, '.meow-memory-next', undefined, cfg)
     check('legacy resume: subagents remain excluded from automatic dream', db.getDreamLease(subagentId) === null)
 
     for (const throws of [false, true]) {
@@ -516,7 +516,7 @@ check('check gate passes after interval', dbW.claimCheckGate(0) === true)
       window(id)
       let fallbacks = 0
       const ctx = { get: name => name === 'sessionController' ? { resolveAgent: async () => { if (throws) throw new Error('owner unavailable'); return { error: { message: 'owner unavailable' } } } } : name === 'agents' ? { resume: async () => { fallbacks++; return agent(id) } } : undefined }
-      await resumeAndDream(ctx, id, ws, '.dsh-meow', undefined, cfg)
+      await resumeAndDream(ctx, id, ws, '.meow-memory-next', undefined, cfg)
       check(`resume: controller ${throws ? 'throw' : 'error result'} never invokes legacy fallback`, fallbacks === 0 && db.getDreamLease(id) === null)
     }
   } finally {
@@ -533,7 +533,7 @@ check('check gate passes after interval', dbW.claimCheckGate(0) === true)
   const ws = mkdtempSync(join(tmpdir(), 'mm-shape-'))
   const savedHome = process.env.DSH_HOME
   process.env.DSH_HOME = join(ws, 'host-home')
-  const db = getDb(ws, '.dsh-meow')
+  const db = getDb(ws, '.meow-memory-next')
   const cfg = { enabled: true, idleMinutes: 180, checkMinutes: 15, suppressWindows: [], suppressLeadMinutes: 15, timeZone: 'UTC', rulesReviewDays: 2 }
   const window = (id) => {
     db.touchWindow(id, ws, Date.now() - 4 * 3600_000)
@@ -544,15 +544,15 @@ check('check gate passes after interval', dbW.claimCheckGate(0) === true)
     window(junkId)
     let junkCalls = 0
     const junkCtx = { get: (name) => (name === 'sessionController' ? { resolveAgent: async () => { junkCalls++; return { totally: 'unknown' } } } : undefined) }
-    await resumeAndDream(junkCtx, junkId, ws, '.dsh-meow', undefined, cfg)
-    await resumeAndDream(junkCtx, junkId, ws, '.dsh-meow', undefined, cfg)
+    await resumeAndDream(junkCtx, junkId, ws, '.meow-memory-next', undefined, cfg)
+    await resumeAndDream(junkCtx, junkId, ws, '.meow-memory-next', undefined, cfg)
     check('unrecognized shape: no lease, no dream', db.getDreamLease(junkId) === null)
     check('unrecognized shape: retried next sweep (not permanently skipped)', junkCalls === 2, `calls=${junkCalls}`)
 
     const undefId = 'win-shape-undef'
     window(undefId)
     const undefCtx = { get: (name) => (name === 'sessionController' ? { resolveAgent: async () => ({ agent: undefined }) } : undefined) }
-    await resumeAndDream(undefCtx, undefId, ws, '.dsh-meow', undefined, cfg)
+    await resumeAndDream(undefCtx, undefId, ws, '.meow-memory-next', undefined, cfg)
     check('recognized unusable agent: no lease', db.getDreamLease(undefId) === null)
   } finally {
     if (savedHome === undefined) delete process.env.DSH_HOME
@@ -565,7 +565,7 @@ check('check gate passes after interval', dbW.claimCheckGate(0) === true)
 // ── issue #36：dream 失败处理——零进展中断不静默封存、连续上限才止损、turn-failed 即时处理 ──
 {
   const wsF = mkdtempSync(join(tmpdir(), 'mm-dream-fail-'))
-  const dbF = getDb(wsF, '.dsh-meow')
+  const dbF = getDb(wsF, '.meow-memory-next')
   const widF = 'win-fail-1'
   dbF.touchWindow(widF, wsF, Date.now() - 4 * 3600_000)
   dbF.insert({ level: 'fact', content: '失败窗口的记忆', project: 'dsh', source_session: widF, created_at: 100 })
@@ -580,15 +580,15 @@ check('check gate passes after interval', dbW.claimCheckGate(0) === true)
 
   // 零进展中断：释放待重试（旧 bug：一次中断就盖章，整窗记忆静默消失且永不重试）
   dbF.claimDream(widF, 'o-f1', 1000, LEASE)
-  check('recover zero-progress releases (attempt 1)', recoverInterruptedDream(dbF, widF, wsF, '.dsh-meow') === 0 &&
+  check('recover zero-progress releases (attempt 1)', recoverInterruptedDream(dbF, widF, wsF, '.meow-memory-next') === 0 &&
     dbF.getDreamLease(widF) === null && dbF.getWindow(widF)?.last_dream_time === null)
   dbF.claimDream(widF, 'o-f2', 1000, LEASE)
-  check('recover zero-progress releases (attempt 2)', recoverInterruptedDream(dbF, widF, wsF, '.dsh-meow') === 0 &&
+  check('recover zero-progress releases (attempt 2)', recoverInterruptedDream(dbF, widF, wsF, '.meow-memory-next') === 0 &&
     dbF.getDreamLease(widF) === null && dbF.getWindow(widF)?.last_dream_time === null)
   // 第 3 次：达上限 → 封存止损（不再无限重试）
   dbF.claimDream(widF, 'o-f3', 1000, LEASE)
   const leaseF3 = dbF.getDreamLease(widF)
-  const retF3 = recoverInterruptedDream(dbF, widF, wsF, '.dsh-meow')
+  const retF3 = recoverInterruptedDream(dbF, widF, wsF, '.meow-memory-next')
   console.log('DBG leaseT=', leaseF3?.T, 'ret=', retF3, 'meta=', JSON.stringify(dbF.db.prepare("SELECT key, value FROM dream_meta WHERE key LIKE 'dreamfail%' ORDER BY key").all()), 'last_dream=', dbF.getWindow(widF)?.last_dream_time)
   check('recover zero-progress seals at cap', dbF.getWindow(widF)?.last_dream_time !== null && dbF.getDreamLease(widF) === null)
   // 封存即收尾：计数清零（下一轮从 1 重计，不继承旧失败）
@@ -599,13 +599,13 @@ check('check gate passes after interval', dbW.claimCheckGate(0) === true)
   // turn/end error 的即时处理：无租约 → none；有租约 → 释放；连续达上限 → 封存
   const widF2 = 'win-fail-2'
   dbF.touchWindow(widF2, wsF, Date.now() - 4 * 3600_000)
-  check('turn-failure without lease is none', handleMemoryTurnFailure(dbF, widF2, wsF, '.dsh-meow') === 'none')
+  check('turn-failure without lease is none', handleMemoryTurnFailure(dbF, widF2, wsF, '.meow-memory-next') === 'none')
   dbF.claimDream(widF2, 'o-t1', 1000, LEASE)
-  check('turn-failure releases active lease', handleMemoryTurnFailure(dbF, widF2, wsF, '.dsh-meow') === 'released' && dbF.getDreamLease(widF2) === null)
+  check('turn-failure releases active lease', handleMemoryTurnFailure(dbF, widF2, wsF, '.meow-memory-next') === 'released' && dbF.getDreamLease(widF2) === null)
   dbF.claimDream(widF2, 'o-t2', 1000, LEASE)
-  check('turn-failure accumulates (attempt 2 released)', handleMemoryTurnFailure(dbF, widF2, wsF, '.dsh-meow') === 'released')
+  check('turn-failure accumulates (attempt 2 released)', handleMemoryTurnFailure(dbF, widF2, wsF, '.meow-memory-next') === 'released')
   dbF.claimDream(widF2, 'o-t3', 1000, LEASE)
-  check('turn-failure seals at cap', handleMemoryTurnFailure(dbF, widF2, wsF, '.dsh-meow') === 'sealed' && dbF.getWindow(widF2)?.last_dream_time !== null)
+  check('turn-failure seals at cap', handleMemoryTurnFailure(dbF, widF2, wsF, '.meow-memory-next') === 'sealed' && dbF.getWindow(widF2)?.last_dream_time !== null)
   dbF.close()
   rmSync(wsF, { recursive: true, force: true })
 }
@@ -620,7 +620,7 @@ check('check gate passes after interval', dbW.claimCheckGate(0) === true)
     check(`#102 absolute projectDir rejected readably (${bad})`, msg.includes('相对') && !msg.includes('homeDir'), msg)
   }
   let okRelative = true
-  try { validateConfigUserLayer({ projectDir: '.dsh-meow' }) } catch { okRelative = false }
+  try { validateConfigUserLayer({ projectDir: '.meow-memory-next' }) } catch { okRelative = false }
   check('#102 relative projectDir still accepted', okRelative)
 
   // #104：连接失效 → 重连重放；非瞬态错误照常冒出
@@ -646,21 +646,21 @@ check('check gate passes after interval', dbW.claimCheckGate(0) === true)
   const ws103 = mkdtempSync(join(tmpdir(), 'mm-url-'))
   const db103 = new MemoryDb(memoryDbPath(ws103))
   db103.insert({ level: 'fact', content: 'ABBrobot 10.11 版本升级说明', project: null, keywords: ['ABBrobot', '10.11', '版本', '升级'], importance: 1 })
-  const inj103a = buildHitInjection(db103, ws103, 's-url', '看看这个视频 https://www.bilibili.com/video/B1xx?spm_id_from=333.1391.0.0', { hitTopK: 3 }, '.dsh-meow')
+  const inj103a = buildHitInjection(db103, ws103, 's-url', '看看这个视频 https://www.bilibili.com/video/B1xx?spm_id_from=333.1391.0.0', { hitTopK: 3 }, '.meow-memory-next')
   check('#103 URL-bearing message does not hit version memory', inj103a === null, JSON.stringify(inj103a))
-  const inj103b = buildHitInjection(db103, ws103, 's-url2', 'ABBrobot 版本升级到哪一步了', { hitTopK: 3 }, '.dsh-meow')
+  const inj103b = buildHitInjection(db103, ws103, 's-url2', 'ABBrobot 版本升级到哪一步了', { hitTopK: 3 }, '.meow-memory-next')
   check('#103 topical query still hits', inj103b !== null && inj103b.injectedIds.length === 1)
   db103.close()
   rmSync(ws103, { recursive: true, force: true })
 
   // #106：TRANSPORT 失败释放租约且不烧封存预算
   const ws106 = mkdtempSync(join(tmpdir(), 'mm-tsp-'))
-  const d106 = getDb(ws106, '.dsh-meow')
+  const d106 = getDb(ws106, '.meow-memory-next')
   const wid106 = 'win-106'
   d106.touchWindow(wid106, ws106, Date.now() - 4 * 3600_000)
   d106.claimDream(wid106, 'o-106', 1000, LEASE)
   const d106b = makeCtx()
-  await applyGateOff(d106b.ctx, { enabled: true, projectDir: '.dsh-meow' })
+  await applyGateOff(d106b.ctx, { enabled: true, projectDir: '.meow-memory-next' })
   await d106b.handlers['session/event']({ id: wid106, header: { cwd: ws106 } }, { type: 'turn/start', time: Date.now() })
   await d106b.handlers['session/event']({ id: wid106, header: { cwd: ws106 } }, { type: 'turn/end', time: Date.now(), data: { reason: { kind: 'error', error: { code: 'TRANSPORT', message: 'DeepSeek Messages transport failed' } } } })
   check('#106 transport failure releases lease', d106.getDreamLease(wid106) === null)
@@ -695,7 +695,7 @@ check('check gate passes after interval', dbW.claimCheckGate(0) === true)
 {
   const cfgR2 = { enabled: true, idleMinutes: 180, checkMinutes: 15, suppressWindows: [], suppressLeadMinutes: 15, timeZone: 'Asia/Shanghai', rulesReviewDays: 2 }
   const wsS2 = mkdtempSync(join(tmpdir(), 'mm-resume-route-'))
-  const dbS2 = getDb(wsS2, '.dsh-meow')
+  const dbS2 = getDb(wsS2, '.meow-memory-next')
   const widS2 = 'win-route-1'
   dbS2.touchWindow(widS2, wsS2, Date.now() - 4 * 3600_000)
   dbS2.insert({ level: 'fact', content: '带路由恢复的记忆', project: 'dsh', source_session: widS2, created_at: 100 })
@@ -708,7 +708,7 @@ check('check gate passes after interval', dbW.claimCheckGate(0) === true)
         ? { currentSelection: () => { throw new Error('Model selection belongs to the session owner') } }
         : undefined,
   }
-  await resumeAndDream(ctxS2, widS2, wsS2, '.dsh-meow', undefined, cfgR2)
+  await resumeAndDream(ctxS2, widS2, wsS2, '.meow-memory-next', undefined, cfgR2)
   check('resume: model selection delegated to the ordinary-session owner', resumedWith.length === 1 && resumedWith[0] === widS2)
   check('resume: dream started with route', dbS2.getDreamLease(widS2) !== null)
   dbS2.close()
@@ -745,26 +745,26 @@ check('check gate passes after interval', dbW.claimCheckGate(0) === true)
   check('applyLiveConfig: dream view live after change', resolvedLive.dream.enabled === true && resolvedLive.dream.checkMinutes === 9)
   check('applyLiveConfig: dream view reference stable', resolvedLive.dream === dreamView1)
   box.current = { projectDir: '.other' }
-  check('applyLiveConfig: registration-time fields stay frozen', resolvedLive.projectDir === '.dsh-meow')
+  check('applyLiveConfig: registration-time fields stay frozen', resolvedLive.projectDir === '.meow-memory-next')
 
   // dreamSweepTick：enabled=false / 抑制时段在任何 DB 操作（含 60s 检查门的 SQLite
   // 往返）之前短路——用检查门 last_check 是否被写做可观测判定（去 #26 报告人指出的
   // 观测盲点）；getter 抛错不炸 sweep 链。
   const wsT = mkdtempSync(join(tmpdir(), 'mm-tick-'))
-  const dbT = getDb(wsT, '.dsh-meow')
+  const dbT = getDb(wsT, '.meow-memory-next')
   const gateValue = () => dbT.db.prepare(`SELECT value FROM dream_meta WHERE key = 'last_check'`).get()?.value
   const cfgOf = (over) => ({ enabled: true, idleMinutes: 180, suppressWindows: [], suppressLeadMinutes: 15, checkMinutes: 15, timeZone: 'Asia/Shanghai', rulesReviewDays: 2, ...over })
   const winIndexT = new Map([['win-tick', wsT]])
-  dreamSweepTick({}, cfgOf({}), '.dsh-meow', winIndexT)
+  dreamSweepTick({}, cfgOf({}), '.meow-memory-next', winIndexT)
   const v1 = gateValue()
   check('tick: enabled → check gate claimed', typeof v1 === 'number' && v1 > 0)
-  dreamSweepTick({}, cfgOf({ enabled: false }), '.dsh-meow', winIndexT)
+  dreamSweepTick({}, cfgOf({ enabled: false }), '.meow-memory-next', winIndexT)
   check('tick: disabled short-circuits before gate', gateValue() === v1)
-  dreamSweepTick({}, cfgOf({ suppressWindows: [{ start: '00:00', end: '23:59' }] }), '.dsh-meow', winIndexT)
+  dreamSweepTick({}, cfgOf({ suppressWindows: [{ start: '00:00', end: '23:59' }] }), '.meow-memory-next', winIndexT)
   check('tick: suppressed short-circuits before gate', gateValue() === v1)
-  dreamSweepTick({}, cfgOf({}), '.dsh-meow', winIndexT)
+  dreamSweepTick({}, cfgOf({}), '.meow-memory-next', winIndexT)
   check('tick: gate blocks re-entry within 60s', gateValue() === v1)
-  dreamSweepTick({}, () => { throw new Error('cfg getter boom') }, '.dsh-meow', winIndexT)
+  dreamSweepTick({}, () => { throw new Error('cfg getter boom') }, '.meow-memory-next', winIndexT)
   check('tick: throwing getter survives', gateValue() === v1)
   dbT.close()
   rmSync(wsT, { recursive: true, force: true })
@@ -783,7 +783,7 @@ check('check gate passes after interval', dbW.claimCheckGate(0) === true)
 
   const cfgS = { enabled: true, idleMinutes: 180, checkMinutes: 15, suppressWindows: [], suppressLeadMinutes: 15, timeZone: 'Asia/Shanghai', rulesReviewDays: 2 }
   const wsS = mkdtempSync(join(tmpdir(), 'mm-subagent-'))
-  const dbS = getDb(wsS, '.dsh-meow')
+  const dbS = getDb(wsS, '.meow-memory-next')
   const widS = 'win-subagent-1'
   dbS.touchWindow(widS, wsS, Date.now() - 4 * 3600_000) // 空闲 4h，need=true
   dbS.insert({ level: 'fact', content: '子代理窗口的记忆', project: 'dsh', source_session: widS, created_at: 100 })
@@ -793,10 +793,10 @@ check('check gate passes after interval', dbW.claimCheckGate(0) === true)
   let getS = 0
   const ctxS = { get: (name) => (name === 'agents' ? { get: () => { getS++; return subAgent } } : undefined) }
   const winIndexS = new Map([[widS, wsS]])
-  dreamSweepOnce(ctxS, cfgS, '.dsh-meow', winIndexS)
+  dreamSweepOnce(ctxS, cfgS, '.meow-memory-next', winIndexS)
   check('sweep: subagent window not dreamed (no lease)', dbS.getDreamLease(widS) === null)
   // ② 缓存命中：第二轮不再取 agent（无 resume/无重复判定开销）
-  dreamSweepOnce(ctxS, cfgS, '.dsh-meow', winIndexS)
+  dreamSweepOnce(ctxS, cfgS, '.meow-memory-next', winIndexS)
   check('sweep: subagent cache hit (agent fetched only once)', getS === 1)
 
   // ③ resume 链：resume 成功但 header.origin=subagent → 不 start
@@ -804,7 +804,7 @@ check('check gate passes after interval', dbW.claimCheckGate(0) === true)
   dbS.touchWindow(widS2, wsS, Date.now() - 4 * 3600_000)
   dbS.insert({ level: 'fact', content: '子代理恢复窗口的记忆', project: 'dsh', source_session: widS2, created_at: 100 })
   const ctxS2 = { get: (name) => (name === 'sessionController' ? { resolveAgent: async () => ({ agent: { session: { header: { id: widS2, origin: 'subagent' } } } }) } : undefined) }
-  await resumeAndDream(ctxS2, widS2, wsS, '.dsh-meow', undefined, cfgS)
+  await resumeAndDream(ctxS2, widS2, wsS, '.meow-memory-next', undefined, cfgS)
   check('resume: subagent restored but not dreamed (no lease)', dbS.getDreamLease(widS2) === null)
 
   // ③b resume 链：resume resolve 但 agent 无可用 header（真机实测=子代理会话的 resume
@@ -814,10 +814,10 @@ check('check gate passes after interval', dbW.claimCheckGate(0) === true)
   dbS.insert({ level: 'fact', content: '不可恢复句柄窗口的记忆', project: 'dsh', source_session: widS2b, created_at: 100 })
   let resumeCalls2b = 0
   const ctxS2b = { get: (name) => (name === 'sessionController' ? { resolveAgent: async () => { resumeCalls2b++; return { agent: undefined } } } : undefined) }
-  await resumeAndDream(ctxS2b, widS2b, wsS, '.dsh-meow', undefined, cfgS)
+  await resumeAndDream(ctxS2b, widS2b, wsS, '.meow-memory-next', undefined, cfgS)
   check('resume: unusable agent not dreamed (no lease)', dbS.getDreamLease(widS2b) === null)
   const winIndexS2b = new Map([[widS2b, wsS]])
-  dreamSweepOnce(ctxS, cfgS, '.dsh-meow', winIndexS2b)
+  dreamSweepOnce(ctxS, cfgS, '.meow-memory-next', winIndexS2b)
   check('resume: unusable agent cached (sweep skips without resume)', resumeCalls2b === 1)
 
   // ④ 主窗口不受影响：同库主窗口 agent（无 origin）正常 start
@@ -825,13 +825,13 @@ check('check gate passes after interval', dbW.claimCheckGate(0) === true)
   dbS.touchWindow(widS3, wsS, Date.now() - 4 * 3600_000)
   dbS.insert({ level: 'fact', content: '主窗口的记忆', project: 'dsh', source_session: widS3, created_at: 100 })
   const mainAgent = { session: { header: { id: widS3 } }, steer: () => {} }
-  dreamSweepOnce({ get: (name) => (name === 'agents' ? { get: () => mainAgent } : undefined) }, cfgS, '.dsh-meow', new Map([[widS3, wsS]]))
+  dreamSweepOnce({ get: (name) => (name === 'agents' ? { get: () => mainAgent } : undefined) }, cfgS, '.meow-memory-next', new Map([[widS3, wsS]]))
   check('sweep: main window still dreamed (lease held)', dbS.getDreamLease(widS3) !== null)
 
   // ⑤ 手动路径豁免：startWindowDream 直呼（/dream、memory_dream 走这里）不被判定拦截
   const steeredS = []
   const manualAgent = { session: { header: { id: widS, origin: 'subagent' } }, steer: (m) => steeredS.push(m) }
-  startWindowDream({ get: () => undefined }, manualAgent, wsS, '.dsh-meow')
+  startWindowDream({ get: () => undefined }, manualAgent, wsS, '.meow-memory-next')
   check('manual startWindowDream not blocked for subagent', steeredS.length === 1)
 
   dbS.close()
@@ -855,8 +855,8 @@ dbD.insert({ level: 'rules', content: '项目规则', project: 'dsh', source_ses
 const otherFact = dbD.insert({ level: 'fact', content: '提取过的事实', project: 'dsh', source_session: 'win-other', created_at: 500 })
 const otherTopic = dbD.insert({ level: 'topic', content: '提取过的话题', title: '外来话题', project: 'femo', source_session: 'win-other', created_at: 600 })
 dbD.insert({ level: 'fact', content: '没提取过的', project: 'meow-eyes', source_session: 'win-other2', created_at: 700 })
-markInjected(wsD, wid, [otherFact.id, otherTopic.id], '.dsh-meow') // 模拟本窗口提取记录（injected）
-const rounds = collectDreamRounds(dbD, wid, wsD, '.dsh-meow')
+markInjected(wsD, wid, [otherFact.id, otherTopic.id], '.meow-memory-next') // 模拟本窗口提取记录（injected）
+const rounds = collectDreamRounds(dbD, wid, wsD, '.meow-memory-next')
 check('dream rounds: 3 (atomic + topic + project-summary)', rounds.length === 3 && rounds[0].kind === 'atomic' && rounds[1].kind === 'topic' && rounds[2].kind === 'project-summary', `got ${JSON.stringify(rounds.map((r) => r.kind))}`)
 check('project-summary round lists window projects sorted', JSON.stringify(rounds[2].projects) === JSON.stringify(['dsh', 'femo']), `got ${JSON.stringify(rounds[2].projects)}`)
 check('atomic groups: dsh, femo, unlabeled last', rounds[0].groups.map((g) => g.name).join(',') === 'dsh,femo,', `got ${rounds[0].groups.map((g) => g.name).join(',')}`)
@@ -869,7 +869,7 @@ check('seen rows included, unseen other-window rows excluded', rounds[0].groups.
 check('topic round: only topic, own + seen included', rounds[1].groups.every((g) => g.rows.every((r) => r.level === 'topic')) && rounds[1].groups.some((g) => g.rows.some((r) => r.title === '话题X')) && rounds[1].groups.some((g) => g.rows.some((r) => r.title === '外来话题')))
 const dreamMsg0 = buildDreamMessage(dbD, wid, 5000, rounds, 0)
 const d0 = dreamMsg0.content.map((b) => (b.type === 'text' ? b.text : '')).join('')
-check('dream round0 marker + title', d0.includes('[meow-memory-dream]') && d0.includes('第 1/3 组 - 原子记忆条目'))
+check('dream round0 marker + title', d0.includes('[meow-memory-next-dream]') && d0.includes('第 1/3 组 - 原子记忆条目'))
 check('dream round0 project headings', d0.includes('【project：dsh】') && d0.includes('【project：femo】') && d0.includes('【project：无项目 - 全局信息，或缺少项目标签】'))
 check('dream round0 T label + timestamp rule', d0.includes('本窗口记忆封存时间戳：1970-01-01 00:00') && d0.includes('时间戳规则') && d0.includes('**最后更新**'))
 check('dream round0 judgement + rules', d0.includes('如何判断该更新') && d0.includes('project标签是否准确') && d0.includes('importance') && d0.includes('拆分成多条') && d0.includes('本组整理完成'))
@@ -879,17 +879,17 @@ check('dream round0 excludes topic rows', !d0.includes('话题X') && !d0.include
 
 // v0.17.0：accessed（memory_read 查阅留痕）进第一轮清单；rules 防 churn 时间过滤
 const readFact = dbD.insert({ level: 'fact', content: '查阅过的事实', project: 'dsh', source_session: 'win-other3', created_at: 800 })
-markAccessed(wsD, wid, [readFact.id], '.dsh-meow')
-const roundsAcc = collectDreamRounds(dbD, wid, wsD, '.dsh-meow')
+markAccessed(wsD, wid, [readFact.id], '.meow-memory-next')
+const roundsAcc = collectDreamRounds(dbD, wid, wsD, '.meow-memory-next')
 check('accessed rows included in round1', roundsAcc[0].groups.some((g) => g.rows.some((r) => r.content === '查阅过的事实')))
-check('seen set = injected(2)+accessed(1), nothing else tracked', readSeen(wsD, wid, '.dsh-meow').size === 3)
+check('seen set = injected(2)+accessed(1), nothing else tracked', readSeen(wsD, wid, '.meow-memory-next').size === 3)
 const oldRule = dbD.insert({ level: 'rules', content: '陈年旧规则', project: 'dsh', source_session: wid })
 dbD.db.prepare('UPDATE rules SET updated_at = ? WHERE id = ?').run(Date.now() - 3 * 86_400_000, oldRule.id)
 dbD.insert({ level: 'rules', content: '新鲜规则', project: 'dsh', source_session: wid })
-const roundsFiltered = collectDreamRounds(dbD, wid, wsD, '.dsh-meow') // 默认 rulesReviewDays=2
+const roundsFiltered = collectDreamRounds(dbD, wid, wsD, '.meow-memory-next') // 默认 rulesReviewDays=2
 check('stale rule excluded by default 2d filter', !roundsFiltered[0].groups.some((g) => g.rows.some((r) => r.content === '陈年旧规则')))
 check('fresh rule still included', roundsFiltered[0].groups.some((g) => g.rows.some((r) => r.content === '新鲜规则')))
-const roundsNoFilter = collectDreamRounds(dbD, wid, wsD, '.dsh-meow', 0)
+const roundsNoFilter = collectDreamRounds(dbD, wid, wsD, '.meow-memory-next', 0)
 check('rules filter off with 0', roundsNoFilter[0].groups.some((g) => g.rows.some((r) => r.content === '陈年旧规则')))
 const dreamMsg1 = buildDreamMessage(dbD, wid, 5000, rounds, 1)
 const d1 = dreamMsg1.content.map((b) => (b.type === 'text' ? b.text : '')).join('')
@@ -910,7 +910,7 @@ dbD.close()
 // topic 轮默认触发：窗口无任何记忆也发（空 topic 轮提示 AI 回顾建新 topic）
 const wsE = mkdtempSync(join(tmpdir(), 'mm-drem-'))
 const dbE = new MemoryDb(memoryDbPath(wsE))
-const eRounds = collectDreamRounds(dbE, 'win-e', wsE, '.dsh-meow')
+const eRounds = collectDreamRounds(dbE, 'win-e', wsE, '.meow-memory-next')
 check('empty window still gets topic round', eRounds.length === 1 && eRounds[0].kind === 'topic' && eRounds[0].groups.length === 0)
 const eMsg = buildDreamMessage(dbE, 'win-e', 5000, eRounds, 0)
 const et = eMsg.content.map((b) => (b.type === 'text' ? b.text : '')).join('')
@@ -923,18 +923,18 @@ const dbClaim = new MemoryDb(memoryDbPath(wsClaim))
 dbClaim.touchWindow('win-claim', wsClaim, Date.now())
 const agentClaim = { session: { header: { id: 'win-claim', cwd: wsClaim } }, steer: () => {} }
 // topic 轮默认触发：无记忆窗口也启动（空 topic 轮让 AI 回顾建新 topic）
-check('startWindowDream: no memories still starts (topic round)', startWindowDream({}, agentClaim, wsClaim, '.dsh-meow') === true)
+check('startWindowDream: no memories still starts (topic round)', startWindowDream({}, agentClaim, wsClaim, '.meow-memory-next') === true)
 check('lease set while running', dbClaim.getDreamLease('win-claim') !== null)
-advanceDream(agentClaim, '.dsh-meow') // 仅 topic 轮 → 收尾
+advanceDream(agentClaim, '.meow-memory-next') // 仅 topic 轮 → 收尾
 check('advanceDream finishes (only topic round)', dbClaim.getDreamLease('win-claim') === null)
 check('advanceDream sets last_dream_time', dbClaim.getWindow('win-claim')?.last_dream_time !== null)
 dbClaim.insert({ level: 'fact', content: '待整理的记忆', source_session: 'win-claim' })
-check('startWindowDream: ok', startWindowDream({}, agentClaim, wsClaim, '.dsh-meow') === true)
-check('startWindowDream: second rejected while running', startWindowDream({}, agentClaim, wsClaim, '.dsh-meow') === false)
+check('startWindowDream: ok', startWindowDream({}, agentClaim, wsClaim, '.meow-memory-next') === true)
+check('startWindowDream: second rejected while running', startWindowDream({}, agentClaim, wsClaim, '.meow-memory-next') === false)
 check('lease set while running', dbClaim.getDreamLease('win-claim') !== null)
-advanceDream(agentClaim, '.dsh-meow') // 原子轮完成 → 推进到 topic 轮
+advanceDream(agentClaim, '.meow-memory-next') // 原子轮完成 → 推进到 topic 轮
 check('advanceDream advances to topic round', dbClaim.getDreamLease('win-claim')?.group_idx === 1)
-advanceDream(agentClaim, '.dsh-meow') // topic 轮完成 → 收尾
+advanceDream(agentClaim, '.meow-memory-next') // topic 轮完成 → 收尾
 check('advanceDream finishes after topic round', dbClaim.getDreamLease('win-claim') === null)
 check('advanceDream sets last_dream_time', dbClaim.getWindow('win-claim')?.last_dream_time !== null)
 
@@ -952,23 +952,23 @@ check('advanceDream sets last_dream_time', dbClaim.getWindow('win-claim')?.last_
     followup: (m) => fuCalled.push(m),
     steer: (m) => stCalled.push(m),
   }
-  check('startWindowDream uses followup (standalone turn)', startWindowDream({}, agentDual, wsDual, '.dsh-meow') === true && fuCalled.length === 1 && stCalled.length === 0)
-  advanceDream(agentDual, '.dsh-meow') // 原子轮完成 → 推进到 topic 轮
+  check('startWindowDream uses followup (standalone turn)', startWindowDream({}, agentDual, wsDual, '.meow-memory-next') === true && fuCalled.length === 1 && stCalled.length === 0)
+  advanceDream(agentDual, '.meow-memory-next') // 原子轮完成 → 推进到 topic 轮
   check('advanceDream uses steer (rounds stay in one turn)', fuCalled.length === 1 && stCalled.length === 1 && dbDual.getDreamLease('win-dual')?.group_idx === 1)
-  advanceDream(agentDual, '.dsh-meow') // topic 轮完成 → 收尾
+  advanceDream(agentDual, '.meow-memory-next') // topic 轮完成 → 收尾
   check('advanceDream finishes dual-mode dream (heartbeat stopped too)', dbDual.getDreamLease('win-dual') === null && stCalled.length === 1)
   dbDual.close()
 }
-check('startWindowDream: ok again after finish', startWindowDream({}, agentClaim, wsClaim, '.dsh-meow') === true)
+check('startWindowDream: ok again after finish', startWindowDream({}, agentClaim, wsClaim, '.meow-memory-next') === true)
 // 模拟中断：start 后不 advance（如同进程崩溃/重载），租约过期后补收尾恢复
 dbClaim.db.prepare('UPDATE windows SET dream_progress_at = ? WHERE session_id = ?').run(Date.now() - 2 * 30 * 60_000, 'win-claim')
-const nRecover = recoverInterruptedDream(dbClaim, 'win-claim', wsClaim, '.dsh-meow')
+const nRecover = recoverInterruptedDream(dbClaim, 'win-claim', wsClaim, '.meow-memory-next')
 check('recoverInterruptedDream clears lease', dbClaim.getDreamLease('win-claim') === null && dbClaim.getWindow('win-claim')?.last_dream_time !== null && nRecover >= 0)
 // abortDream 立即收尾（用户中止）
 dbClaim.insert({ level: 'fact', content: '中止用记忆', source_session: 'win-claim' })
 dbClaim.touchWindow('win-claim', wsClaim, Date.now())
-startWindowDream({}, agentClaim, wsClaim, '.dsh-meow')
-abortDream(agentClaim, '.dsh-meow')
+startWindowDream({}, agentClaim, wsClaim, '.meow-memory-next')
+abortDream(agentClaim, '.meow-memory-next')
 check('abortDream finalizes immediately', dbClaim.getDreamLease('win-claim') === null && dbClaim.getWindow('win-claim')?.last_dream_time !== null)
 dbClaim.close()
 
@@ -987,13 +987,13 @@ const agentThrows = {
     throw new Error('agent "win-steer-fail" cannot read inbox state: its projection registration is not active')
   },
 }
-check('startWindowDream: steer throw → returns false, does not crash', startWindowDream({}, agentThrows, wsSteerFail, '.dsh-meow') === false)
+check('startWindowDream: steer throw → returns false, does not crash', startWindowDream({}, agentThrows, wsSteerFail, '.meow-memory-next') === false)
 check('startWindowDream: steer throw → lease released for retry', dbSteerFail.getDreamLease('win-steer-fail') === null)
 const steeredSteerOk = []
 const agentSteerOk = { session: { header: { id: 'win-steer-fail', cwd: wsSteerFail } }, steer: (m) => steeredSteerOk.push(m) }
 check(
   'startWindowDream: normal steer still starts after a failed attempt',
-  startWindowDream({}, agentSteerOk, wsSteerFail, '.dsh-meow') === true && steeredSteerOk.length === 1,
+  startWindowDream({}, agentSteerOk, wsSteerFail, '.meow-memory-next') === true && steeredSteerOk.length === 1,
 )
 dbSteerFail.close()
 
@@ -1003,8 +1003,8 @@ const dbOrphan = new MemoryDb(memoryDbPath(wsOrphan))
 dbOrphan.touchWindow('win-orphan', wsOrphan, Date.now())
 dbOrphan.insert({ level: 'fact', content: '孤儿窗口的记忆', source_session: 'win-orphan' })
 dbOrphan.claimDream('win-orphan', 'residual-fiber', Date.now(), 60_000) // 模拟残留 fiber start 写了租约
-advanceDream({ session: { header: { id: 'win-orphan', cwd: wsOrphan } } }, '.dsh-meow') // 原子轮 → topic 轮
-advanceDream({ session: { header: { id: 'win-orphan', cwd: wsOrphan } } }, '.dsh-meow') // topic 轮 → 收尾
+advanceDream({ session: { header: { id: 'win-orphan', cwd: wsOrphan } } }, '.meow-memory-next') // 原子轮 → topic 轮
+advanceDream({ session: { header: { id: 'win-orphan', cwd: wsOrphan } } }, '.meow-memory-next') // topic 轮 → 收尾
 check('orphan dream finalized by advanceDream', dbOrphan.getDreamLease('win-orphan') === null &&
   dbOrphan.getWindow('win-orphan')?.last_dream_time !== null)
 // 多轮推进：原子轮 → topic 轮 → 项目总结轮——advanceDream 逐轮 steer，最后一轮收尾
@@ -1013,14 +1013,14 @@ dbOrphan.insert({ level: 'topic', content: '孤儿话题内容', title: '孤儿T
 dbOrphan.touchWindow('win-orphan', wsOrphan, Date.now())
 let steeredMsg = null
 const agent2 = { session: { header: { id: 'win-orphan', cwd: wsOrphan } }, steer: (m) => { steeredMsg = m } }
-startWindowDream({}, agent2, wsOrphan, '.dsh-meow')
+startWindowDream({}, agent2, wsOrphan, '.meow-memory-next')
 check('lease group_idx 0 after start', dbOrphan.getDreamLease('win-orphan')?.group_idx === 0)
-advanceDream(agent2, '.dsh-meow')
+advanceDream(agent2, '.meow-memory-next')
 check('advanceDream advances to topic round + steers', dbOrphan.getDreamLease('win-orphan')?.group_idx === 1 && steeredMsg !== null)
-advanceDream(agent2, '.dsh-meow')
+advanceDream(agent2, '.meow-memory-next')
 const steeredText = steeredMsg !== null && Array.isArray(steeredMsg?.content) ? steeredMsg.content.map((b) => (b.type === 'text' ? b.text : '')).join('') : ''
 check('advanceDream advances to project-summary round (p2)', dbOrphan.getDreamLease('win-orphan')?.group_idx === 2 && steeredText.includes('本组涉及的项目：p2'))
-advanceDream(agent2, '.dsh-meow')
+advanceDream(agent2, '.meow-memory-next')
 check('advanceDream finalizes after last round', dbOrphan.getDreamLease('win-orphan') === null)
 dbOrphan.close()
 
@@ -1033,12 +1033,12 @@ dbOrphan.close()
   // start 时 atomic 为空 → 计划 = [topic]
   const steeredPlan = []
   const agentPlan = { session: { header: { id: 'win-plan', cwd: wsPlan } }, steer: (m) => steeredPlan.push(m) }
-  check('plan: startWindowDream starts', startWindowDream({}, agentPlan, wsPlan, '.dsh-meow') === true)
+  check('plan: startWindowDream starts', startWindowDream({}, agentPlan, wsPlan, '.meow-memory-next') === true)
   check('plan: rounds snapshot stored at start (#69)', typeof dbPlan.getDreamMeta('dreamplan:win-plan') === 'string' && JSON.parse(dbPlan.getDreamMeta('dreamplan:win-plan')).length === 1)
   // dream 进行中新建 atomic 记忆：旧代码下轮重算会把计划撑长、group_idx 漂移 → 重复 topic
   // （steeredPlan[0] 是 start 时第 0 轮本身——sendMemoryTurn 经 steer 下发）
   dbPlan.insert({ level: 'fact', content: '整理中新建的原子记忆', source_session: 'win-plan' })
-  advanceDream(agentPlan, '.dsh-meow')
+  advanceDream(agentPlan, '.meow-memory-next')
   check('plan: no index drift — finishes instead of duplicating a round (#69)',
     dbPlan.getDreamLease('win-plan') === null && steeredPlan.length === 1, `steered=${steeredPlan.length}`)
   check('plan: snapshot cleaned on finish (#69)', dbPlan.getDreamMeta('dreamplan:win-plan') === undefined)
@@ -1063,21 +1063,21 @@ check('findSimilar ranks duplicate higher', sims.length === 1 && sims[0].id === 
 check('findSimilar similarity > 0.5 for near-duplicate', sims[0].similarity > 0.5, `got ${sims[0].similarity}`)
 
 // seen 记录：markSearched 后 readSeen 合并 injected+searched
-markSearched(wsR, 'win-a', ['seen-id-1'], '.dsh-meow')
-const seenSet = readSeen(wsR, 'win-a', '.dsh-meow')
+markSearched(wsR, 'win-a', ['seen-id-1'], '.meow-memory-next')
+const seenSet = readSeen(wsR, 'win-a', '.meow-memory-next')
 check('readSeen after markSearched', seenSet.has('seen-id-1'))
-check('readSeen empty for other session', readSeen(wsR, 'win-b', '.dsh-meow').size === 0)
+check('readSeen empty for other session', readSeen(wsR, 'win-b', '.meow-memory-next').size === 0)
 
 // accessed（v0.17.0）：memory_read 查阅留痕——进 dream 清单；压缩释放保留 accessed
-markInjected(wsR, 'win-a', ['inj-id-1'], '.dsh-meow')
-markAccessed(wsR, 'win-a', ['read-id-1'], '.dsh-meow')
-check('readSeen includes accessed', readSeen(wsR, 'win-a', '.dsh-meow').has('read-id-1'))
-releaseSeen(wsR, 'win-a', '.dsh-meow')
-const released = JSON.parse(readFileSync(join(wsR, '.dsh-meow', 'sessions', 'win-a.json'), 'utf8'))
+markInjected(wsR, 'win-a', ['inj-id-1'], '.meow-memory-next')
+markAccessed(wsR, 'win-a', ['read-id-1'], '.meow-memory-next')
+check('readSeen includes accessed', readSeen(wsR, 'win-a', '.meow-memory-next').has('read-id-1'))
+releaseSeen(wsR, 'win-a', '.meow-memory-next')
+const released = JSON.parse(readFileSync(join(wsR, '.meow-memory-next', 'sessions', 'win-a.json'), 'utf8'))
 check('releaseSeen keeps accessed, clears injected/searched',
   released.accessed.includes('read-id-1') && released.injected.length === 0 && released.searched.length === 0 &&
-  !readSeen(wsR, 'win-a', '.dsh-meow').has('inj-id-1') && !readSeen(wsR, 'win-a', '.dsh-meow').has('seen-id-1') &&
-  readSeen(wsR, 'win-a', '.dsh-meow').has('read-id-1'))
+  !readSeen(wsR, 'win-a', '.meow-memory-next').has('inj-id-1') && !readSeen(wsR, 'win-a', '.meow-memory-next').has('seen-id-1') &&
+  readSeen(wsR, 'win-a', '.meow-memory-next').has('read-id-1'))
 dbR.close()
 
 // ── 会话列表 dream 图标：collectDreamStates 全量判定（dreamed / dreaming 双态） ─
@@ -1101,7 +1101,7 @@ const iconStates = collectDreamStates([{ header: { id: 'any', cwd: wsIcon }, rev
 check('dream-states: snapshot shape (dsh>=0.1.3) dreamed/dreaming split', JSON.stringify(iconStates) === JSON.stringify({ dreamed: ['s-dreamed'], dreaming: ['s-dreaming'] }), JSON.stringify(iconStates))
 const wsNoDb = mkdtempSync(join(tmpdir(), 'mm-nodb-'))
 const iconStates2 = collectDreamStates([{ header: { id: 'any', cwd: wsNoDb }, revision: 'r1' }])
-check('dream-states: workspace without memory db skipped (no db created)', iconStates2.dreamed.length === 0 && iconStates2.dreaming.length === 0 && !existsSync(join(wsNoDb, '.dsh-meow', 'memory.db')))
+check('dream-states: workspace without memory db skipped (no db created)', iconStates2.dreamed.length === 0 && iconStates2.dreaming.length === 0 && !existsSync(join(wsNoDb, '.meow-memory-next', 'memory.db')))
 dbIcon.close()
 
 // ── dream 时区（用户系统是美区时间，抑制时段必须按 Asia/Shanghai 算） ───────
@@ -1137,7 +1137,7 @@ check('suppress: invalid window skipped', isDreamSuppressed({ ...suppressCfg, su
 
 // migrate
 const ws2 = mkdtempSync(join(tmpdir(), 'mm-mig-'))
-mkdirSync(join(ws2, '.dsh-meow'), { recursive: true })
+mkdirSync(join(ws2, '.meow-memory-next'), { recursive: true })
 const legacy = [
   '# PROJECT.md — 项目记忆',
   '',
@@ -1162,12 +1162,12 @@ const legacy = [
   '## 用户偏好 (preference)',
   '- 改 dsh 原文前先备份',
 ].join('\n')
-writeFileSync(join(ws2, '.dsh-meow', 'PROJECT.md'), legacy, 'utf8')
+writeFileSync(join(ws2, '.meow-memory-next', 'PROJECT.md'), legacy, 'utf8')
 const db2 = new MemoryDb(memoryDbPath(ws2))
 const n = migrateLegacy(db2, ws2)
 check('migrate count', n === 8, `got ${n}`)
-check('migrate renames file', existsSync(join(ws2, '.dsh-meow', 'PROJECT.md.imported')))
-check('migrate original gone', !existsSync(join(ws2, '.dsh-meow', 'PROJECT.md')))
+check('migrate renames file', existsSync(join(ws2, '.meow-memory-next', 'PROJECT.md.imported')))
+check('migrate original gone', !existsSync(join(ws2, '.meow-memory-next', 'PROJECT.md')))
 check('core ai line → soul', db2.list('soul').length === 1 && db2.list('soul')[0].content.includes('长期协作伙伴'))
 check('core user info → user', db2.list('user').some((u) => u.content.includes('Phant0Meow')))
 check('preference → user', db2.list('user').some((u) => u.content.includes('先备份')))
@@ -1178,7 +1178,7 @@ check('plain fact → fact', db2.list('fact').length === 2 && db2.list('fact').s
 check('migrate idempotent', migrateLegacy(db2, ws2) === null)
 
 // inject + sessions/ 去重（命中检索按新语义：未锚定只搜全局；这里先锚定 dsh 模拟干活中的会话）
-setCurrentProject(ws2, 'test-session-1', 'dsh', '.dsh-meow')
+setCurrentProject(ws2, 'test-session-1', 'dsh', '.meow-memory-next')
 db2.insert({ level: 'fact', content: '3081 端口是喵版 dsh', project: 'dsh', created_at: Date.now() })
 db2.insert({ level: 'soul', content: '我是用户的长期协作伙伴。', created_at: Date.now() })
 // listProjectNames：四表 project 列并集（只挂 fact 的项目名也出现）
@@ -1190,8 +1190,8 @@ check('project names exclude 全局 marker', !db2.listProjectNames().includes('�
 db2.insert({ level: 'fact', content: '多项目条目', project: 'meow-fold,meow-smooth', created_at: Date.now() })
 check('project names expand multi-value', db2.listProjectNames().includes('meow-fold') && db2.listProjectNames().includes('meow-smooth'))
 // 导引 topic 带 project 归属
-db2.insert({ level: 'topic', content: '【起因】x【经过】y【结果】z', title: '记忆插件重构', project: 'meow-memory', created_at: Date.now() })
-const inj = buildInjection(db2, ws2, 'test-session-1', '3081 现在什么状态？', { hitTopK: 3 }, '.dsh-meow')
+db2.insert({ level: 'topic', content: '【起因】x【经过】y【结果】z', title: '记忆插件重构', project: 'meow-memory-next', created_at: Date.now() })
+const inj = buildInjection(db2, ws2, 'test-session-1', '3081 现在什么状态？', { hitTopK: 3 }, '.meow-memory-next')
 check('injection produced', inj !== null)
 if (inj) {
   check('injection blocks', inj.text.includes('===== 长期记忆 =====') && inj.text.includes('【关于user】') &&
@@ -1204,13 +1204,13 @@ if (inj) {
   // #115：结束分隔回归 + 边界声明（模型把记忆块与用户消息连读的真机事故）；旧「本轮用户prompt：」尾巴仍不回归
   check('injection ends with boundary (#115)', inj.text.includes('===== 长期记忆结束 =====') && inj.text.includes('非本轮指令') && !inj.text.includes('本轮用户prompt：'))
   check('injection tool name fixed', !inj.text.includes('memory_recall') && inj.text.includes('memory_search'))
-  check('sessions file written', readFileSync(join(ws2, '.dsh-meow', 'sessions', 'test-session-1.json'), 'utf8').includes(inj.injectedIds[0]))
+  check('sessions file written', readFileSync(join(ws2, '.meow-memory-next', 'sessions', 'test-session-1.json'), 'utf8').includes(inj.injectedIds[0]))
 }
-const inj2 = buildInjection(db2, ws2, 'test-session-1', '3081 又怎么了？', { hitTopK: 3 }, '.dsh-meow')
+const inj2 = buildInjection(db2, ws2, 'test-session-1', '3081 又怎么了？', { hitTopK: 3 }, '.meow-memory-next')
 check('dedup same session', inj2 === null || !inj2.text.includes('3081 端口是喵版 dsh'))
 // 首轮不命中（只注入长期记忆）；命中链路从第二轮起（buildHitInjection）
-setCurrentProject(ws2, 'test-session-2', 'dsh', '.dsh-meow')
-const inj3 = buildHitInjection(db2, ws2, 'test-session-2', '3081 又怎么了？', { hitTopK: 3 }, '.dsh-meow')
+setCurrentProject(ws2, 'test-session-2', 'dsh', '.meow-memory-next')
+const inj3 = buildHitInjection(db2, ws2, 'test-session-2', '3081 又怎么了？', { hitTopK: 3 }, '.meow-memory-next')
 check('new session gets hits', inj3 !== null && inj3.text.includes('3081 端口是喵版 dsh'))
 // #67：已注入先排除再截断——top-K 被旧命中占满时本轮补位下一名，而不是颗粒无收
 {
@@ -1218,11 +1218,11 @@ check('new session gets hits', inj3 !== null && inj3.text.includes('3081 端口�
   const dbH = new MemoryDb(memoryDbPath(wsH))
   dbH.insert({ level: 'fact', content: '喵版端口约定 3080 甲', project: null, created_at: Date.now() })
   dbH.insert({ level: 'fact', content: '喵版端口约定 3081 乙', project: null, created_at: Date.now() })
-  const h1 = buildHitInjection(dbH, wsH, 's-hit', '喵版端口是多少', { hitTopK: 1 }, '.dsh-meow')
+  const h1 = buildHitInjection(dbH, wsH, 's-hit', '喵版端口是多少', { hitTopK: 1 }, '.meow-memory-next')
   check('hit truncation: first round top-1', h1 !== null && h1.injectedIds.length === 1, JSON.stringify(h1))
-  const h2 = buildHitInjection(dbH, wsH, 's-hit', '喵版端口是多少', { hitTopK: 1 }, '.dsh-meow')
+  const h2 = buildHitInjection(dbH, wsH, 's-hit', '喵版端口是多少', { hitTopK: 1 }, '.meow-memory-next')
   check('hit truncation: second round fills next candidate (#67)', h2 !== null && h2.injectedIds.length === 1 && h2.injectedIds[0] !== h1.injectedIds[0], JSON.stringify(h2))
-  const h3 = buildHitInjection(dbH, wsH, 's-hit', '喵版端口是多少', { hitTopK: 1 }, '.dsh-meow')
+  const h3 = buildHitInjection(dbH, wsH, 's-hit', '喵版端口是多少', { hitTopK: 1 }, '.meow-memory-next')
   check('hit truncation: exhausted → null', h3 === null)
   dbH.close()
   rmSync(wsH, { recursive: true, force: true })
@@ -1233,7 +1233,7 @@ check('new session gets hits', inj3 !== null && inj3.text.includes('3081 端口�
   const dbU = new MemoryDb(memoryDbPath(wsU))
   const rowU = dbU.insert({ level: 'fact', content: '喵版端口约定 3099 丙', project: null, created_at: Date.now() - 90 * 86_400_000 })
   check('#91 pre: entry never accessed', dbU.findById(rowU.id)?.row.hit_count === 0 && dbU.findById(rowU.id)?.row.last_accessed_at === null)
-  const injU = buildHitInjection(dbU, wsU, 's-usage', '喵版端口是多少', { hitTopK: 1 }, '.dsh-meow')
+  const injU = buildHitInjection(dbU, wsU, 's-usage', '喵版端口是多少', { hitTopK: 1 }, '.meow-memory-next')
   check('#91 hit injection happened', injU !== null && injU.injectedIds.includes(rowU.id))
   const after = dbU.findById(rowU.id)?.row
   check('#91 injection bumps hit_count and last_accessed_at', after?.hit_count === 1 && typeof after?.last_accessed_at === 'number' && after.last_accessed_at > 0, JSON.stringify({ hc: after?.hit_count, la: after?.last_accessed_at }))
@@ -1258,18 +1258,18 @@ check('new session gets hits', inj3 !== null && inj3.text.includes('3081 端口�
 {
   const wsC = mkdtempSync(join(tmpdir(), 'mm-colon-'))
   const colonSid = 'lark-link:dm:8ab:0'
-  const colonFile = sessionsFile(wsC, colonSid, '.dsh-meow')
+  const colonFile = sessionsFile(wsC, colonSid, '.meow-memory-next')
   const colonBase = colonFile.split(/[\\/]/).pop()
   check('sessionsFile: colon id sanitized (#56)', !colonBase.includes(':') && colonBase.includes('%3A'), colonFile)
-  markInjected(wsC, colonSid, ['cid-1'], '.dsh-meow')
-  check('seen file colon id roundtrip (#56)', readInjected(wsC, colonSid, '.dsh-meow').includes('cid-1'))
+  markInjected(wsC, colonSid, ['cid-1'], '.meow-memory-next')
+  check('seen file colon id roundtrip (#56)', readInjected(wsC, colonSid, '.meow-memory-next').includes('cid-1'))
   rmSync(wsC, { recursive: true, force: true })
 }
 // reflect 消息（独立库：topic 归 dream，反思不含 topic 规则）
 const ws3 = mkdtempSync(join(tmpdir(), 'mm-reflect-'))
 const db3 = new MemoryDb(memoryDbPath(ws3))
-db3.insert({ level: 'topic', content: '【起因】重构记忆插件【经过】设计讨论【结果】未定', title: 'meow-memory 重构', goal: '让记忆插件 v2 上线' })
-const msg = buildReflectMessage(ws3, '我们讨论一下猫眼插件的模型部署', '.dsh-meow')
+db3.insert({ level: 'topic', content: '【起因】重构记忆插件【经过】设计讨论【结果】未定', title: 'meow-memory-next 重构', goal: '让记忆插件 v2 上线' })
+const msg = buildReflectMessage(ws3, '我们讨论一下猫眼插件的模型部署', '.meow-memory-next')
 const txt = msg.content.map((b) => (b.type === 'text' ? b.text : '')).join('')
 check('reflect message sections', txt.includes('记忆反思任务') && txt.includes('【一】') && txt.includes('【二】') && txt.includes('【三】'))
 check('reflect update rules', txt.includes('信息已经过时') && txt.includes('标 stale') && txt.includes('关键词不准'))
@@ -1295,7 +1295,7 @@ check('no memory → null', buildInjection(db4, ws4, 'x', 'hi') === null)
   const s4 = dbP.insert({ level: 'soul', content: 'S-imp4', importance: 4, created_at: 6000, updated_at: 6000 })
   const s3 = dbP.insert({ level: 'soul', content: 'S-imp3-new', importance: 3, created_at: 7000, updated_at: 7000 })
   // 合并排序：S-imp4 → U-imp3 → S-imp3-new → U-imp2-new → U-imp2-old → U-imp1
-  const cap3 = buildInjection(dbP, wsP, 's-pm', 'hi', { profileMax: 3 }, '.dsh-meow')
+  const cap3 = buildInjection(dbP, wsP, 's-pm', 'hi', { profileMax: 3 }, '.meow-memory-next')
   check('profileMax: capped injection produced', cap3 !== null)
   if (cap3) {
     check('profileMax: keeps top-3 by importance', cap3.text.includes('S-imp4') && cap3.text.includes('U-imp3') && cap3.text.includes('S-imp3-new'))
@@ -1304,13 +1304,13 @@ check('no memory → null', buildInjection(db4, ws4, 'x', 'hi') === null)
     check('profileMax: injectedIds = survivors + rules only', cap3.injectedIds.length === 4 && cap3.injectedIds.includes(s4.id) && cap3.injectedIds.includes(u3.id) && cap3.injectedIds.includes(s3.id) && !cap3.injectedIds.includes(dbP.list('user').find((r) => r.content === 'U-imp2-new')?.id ?? ''))
   }
   // 同重要性 updated_at 新→旧：cap=4 时第 4 名是 U-imp2-new（比 U-imp2-old 新），U-imp2-old 被截
-  const cap4 = buildInjection(dbP, wsP, 's-pm4', 'hi', { profileMax: 4 }, '.dsh-meow')
+  const cap4 = buildInjection(dbP, wsP, 's-pm4', 'hi', { profileMax: 4 }, '.meow-memory-next')
   check('profileMax: tie broken by updated_at desc', cap4 !== null && cap4.text.includes('U-imp2-new') && !cap4.text.includes('U-imp2-old') && !cap4.text.includes('U-imp1'))
   // 默认（不传 opts → profileMax=0）= 全量：六条画像 + 准则全在
-  const full = buildInjection(dbP, wsP, 's-pmfull', 'hi', {}, '.dsh-meow')
+  const full = buildInjection(dbP, wsP, 's-pmfull', 'hi', {}, '.meow-memory-next')
   check('profileMax: default (0) injects all', full !== null && full.text.includes('U-imp1') && full.text.includes('S-imp4'))
   // 重注入共用 buildInjectionBody：同策略
-  const reinj = buildReinjection(dbP, wsP, 's-pmr', [], { profileMax: 3 }, '.dsh-meow')
+  const reinj = buildReinjection(dbP, wsP, 's-pmr', [], { profileMax: 3 }, '.meow-memory-next')
   check('profileMax: reinjection shares the cap', reinj !== null && reinj.text.includes('S-imp4') && !reinj.text.includes('U-imp1'))
   dbP.close()
   rmSync(wsP, { recursive: true, force: true })
@@ -1322,7 +1322,7 @@ check('no memory → null', buildInjection(db4, ws4, 'x', 'hi') === null)
   const dbE = new MemoryDb(memoryDbPath(wsE))
   const modE = await import('./lib/index.js')
   const registered = []
-  modE.registerMemoryTools((t) => registered.push(t), '.dsh-meow')
+  modE.registerMemoryTools((t) => registered.push(t), '.meow-memory-next')
   const byNameE = Object.fromEntries(registered.map((t) => [t.name, t]))
   const sid = 'session-abcdef12-3333-4444-5555-666666666666'
   const events = []
@@ -1349,13 +1349,13 @@ check('no memory → null', buildInjection(db4, ws4, 'x', 'hi') === null)
   check('editHistory: remember merge appends', r3.merged === true && dbE.findById(r1.id).row.editHistory_infoFrom === 'jot-remember-abcdef12-turn(1); jot-remember-abcdef12-turn(3)', dbE.findById(r1.id).row.editHistory_infoFrom)
 
   // 第 4 轮反思新建（无前序 reflect 标记 → 素材起点 1）
-  pushTurn('[meow-memory-reflect] 反思任务')
+  pushTurn('[meow-memory-next-reflect] 反思任务')
   const r4 = await remember('用户偏好简短回复')
   check('editHistory: reflect create without prev marker', dbE.findById(r4.id).row.editHistory_infoFrom === 'reflect-remember-abcdef12-turnRange(1,4)', dbE.findById(r4.id).row.editHistory_infoFrom)
 
   // 第 6 轮 dream 归档（无前序 dream 标记 → 素材起点 1；轮 5 为正常轮）
   pushTurn('正常对话')
-  pushTurn('[meow-memory-dream] 整理任务')
+  pushTurn('[meow-memory-next-dream] 整理任务')
   const r5 = await byNameE.memory_update.execute({ id: r2.id, status: 'archived' }, execE())
   check('editHistory: dream archive turnRange', r5.ok === true && dbE.findById(r2.id).row.editHistory_infoFrom === 'jot-remember-abcdef12-turn(2); dream-archive-abcdef12-turnRange(1,6)', dbE.findById(r2.id).row.editHistory_infoFrom)
 
@@ -1419,7 +1419,7 @@ function makeCtx(subagents) {
 }
 
 const { ctx, tools, handlers } = makeCtx()
-await applyGateOff(ctx, { enabled: true, projectDir: '.dsh-meow', promptLang: 'zh' })
+await applyGateOff(ctx, { enabled: true, projectDir: '.meow-memory-next', promptLang: 'zh' })
 check('eight tools registered', tools.length === 8 && ['memory_remember', 'memory_search', 'memory_find_similar', 'memory_read', 'memory_update', 'memory_dream', 'memory_project', 'memory_home']
   .every((name) => tools.some((t) => t.name === name)), `got ${tools.map((t) => t.name).join(',')}`)
 
@@ -1432,9 +1432,9 @@ check('eight tools registered', tools.length === 8 && ['memory_remember', 'memor
   const savedReal = activeHomeDir()
   const savedDshHome = process.env.DSH_HOME
   // 本块断言「无 env/配置时回落链读指针/平台默认」——文件顶部的信任门隔离 env
-  //（MEOW_MEMORY_HOME）在这块内必须缺席，块末装回（#64 测试隔离）。
-  const savedMmEnvHome = process.env.MEOW_MEMORY_HOME
-  delete process.env.MEOW_MEMORY_HOME
+  //（MEOW_MEMORY_NEXT_HOME）在这块内必须缺席，块末装回（#64 测试隔离）。
+  const savedMmEnvHome = process.env.MEOW_MEMORY_NEXT_HOME
+  delete process.env.MEOW_MEMORY_NEXT_HOME
   process.env.DSH_HOME = join(tmpH, 'dsh-home')
   mkdirSync(process.env.DSH_HOME, { recursive: true })
 
@@ -1459,7 +1459,7 @@ check('eight tools registered', tools.length === 8 && ['memory_remember', 'memor
   mkdirSync(join(tmpH, 'from3'), { recursive: true })
   writeFileSync(join(tmpH, 'from3', 'seed.txt'), 'x')
   const r5 = await home.execute({ target: join(tmpH, 'persist-home') })
-  const pointerPath = join(tmpH, 'dsh-home', 'storages', 'meow-memory-home.json')
+  const pointerPath = join(tmpH, 'dsh-home', 'storages', 'meow-memory-next-home.json')
   check('memory_home: 切换写稳定位置指针 (#70)', existsSync(pointerPath), r5.note)
   check('memory_home: 指针指向新目录', JSON.parse(readFileSync(pointerPath, 'utf8')).homeDir === join(tmpH, 'persist-home'))
   check('resolveHomeDir 回落链读到指针（env 缺省时）', resolveHomeDir(undefined) === join(tmpH, 'persist-home'))
@@ -1468,8 +1468,8 @@ check('eight tools registered', tools.length === 8 && ['memory_remember', 'memor
 
   if (savedDshHome === undefined) delete process.env.DSH_HOME
   else process.env.DSH_HOME = savedDshHome
-  if (savedMmEnvHome === undefined) delete process.env.MEOW_MEMORY_HOME
-  else process.env.MEOW_MEMORY_HOME = savedMmEnvHome // 信任门隔离值装回（#64）
+  if (savedMmEnvHome === undefined) delete process.env.MEOW_MEMORY_NEXT_HOME
+  else process.env.MEOW_MEMORY_NEXT_HOME = savedMmEnvHome // 信任门隔离值装回（#64）
   setActiveHomeDir(savedReal)
   rmSync(tmpH, { recursive: true, force: true })
 }
@@ -1479,7 +1479,7 @@ check('eight tools registered', tools.length === 8 && ['memory_remember', 'memor
 // 底层 startWindowDream 的手动豁免不受影响（见上方"manual startWindowDream"用例）。
 {
   const wsT = mkdtempSync(join(tmpdir(), 'mm-dream-tool-'))
-  const dbT = getDb(wsT, '.dsh-meow')
+  const dbT = getDb(wsT, '.meow-memory-next')
   const dreamToolT = tools.find((t) => t.name === 'memory_dream')
   const subExec = { agent: { session: { header: { cwd: wsT, id: 'win-subagent-tool', origin: 'subagent' } } } }
   const rSubTool = await dreamToolT.execute({}, subExec)
@@ -1520,7 +1520,7 @@ check('search status=archived single filter (#68)', sArch.hits.length >= 1 && sA
 // #51：可解释检索——explain=true 时每条命中带分项得分；默认不带
 {
   const wsE = mkdtempSync(join(tmpdir(), 'mm-explain-'))
-  const dbE = getDb(wsE, '.dsh-meow')
+  const dbE = getDb(wsE, '.meow-memory-next')
   dbE.insert({ level: 'fact', content: '解释检索测试 独特词源', project: 'dsh', created_at: Date.now() })
   const execE = { agent: { session: { header: { cwd: wsE, id: 't-explain' } } } }
   const withE = await searchTool.execute({ query: '解释检索测试', explain: true }, execE)
@@ -1556,13 +1556,19 @@ check('search shows keywords + relative time, no content', searchRender.some((b)
 // 第 6 名起绕开已见（injected+searched）补齐。分数相同时排名稳定=插入序。
 const wsSplit = mkdtempSync(join(tmpdir(), 'mm-split-'))
 const dbSplit = new MemoryDb(memoryDbPath(wsSplit))
-for (let i = 1; i <= 12; i++) {
-  dbSplit.insert({ level: 'fact', content: `分段检索测试 内容${i} 特异性词${i}`, project: 'dsh', source_session: i === 5 || i === 12 ? 's-split' : 'win-other' })
+// v0.34：相关性门槛（DEFAULT_GATE.minScore）按「语料里有判别力」算分。只放 12 条时 IDF 趋零、
+// 任何查询的绝对分都低于门槛，5+5 分段就测不到了。先垫 300 条无关条目把 IDF 拉到真实量级。
+for (let i = 0; i < 800; i++) {
+  dbSplit.insert({ level: 'fact', content: `填充语料${i} 与本用例无关`, project: 'dsh', source_session: 'win-other' })
 }
-const splitRows = dbSplit.list('fact')
-const sid = (n) => splitRows[n - 1].id // 排名 = 插入序（BM25 分数相同）
-markInjected(wsSplit, 's-split', [sid(1), sid(2)], '.dsh-meow')
-markSearched(wsSplit, 's-split', [sid(6), sid(7)], '.dsh-meow')
+const splitIds = []
+for (let i = 1; i <= 12; i++) {
+  const n = String(i).padStart(2, '0') // 等长，避免长度归一让 12 号文档单独掉到门槛下
+  splitIds.push(dbSplit.insert({ level: 'fact', content: `分段检索测试 内容${n} 特异性词${n}`, project: 'dsh', source_session: i === 5 || i === 12 ? 's-split' : 'win-other' }).id)
+}
+const sid = (n) => splitIds[n - 1] // 排名 = 插入序（BM25 分数相同）
+markInjected(wsSplit, 's-split', [sid(1), sid(2)], '.meow-memory-next')
+markSearched(wsSplit, 's-split', [sid(6), sid(7)], '.meow-memory-next')
 const splitCtx = { agent: { session: { header: { cwd: wsSplit, id: 's-split' } } } }
 const sp = await searchTool.execute({ query: '分段检索测试', project: 'dsh', k: 10 }, splitCtx)
 const spIds = new Set(sp.hits.map((h) => h.id))
@@ -1572,7 +1578,7 @@ check('search rank6+ skips seen entries (6,7 excluded)', !spIds.has(sid(6)) && !
 check('search blind includes this-session memory', spIds.has(sid(5)))
 check('search fresh includes this-session unseen memory', spIds.has(sid(12)))
 check('search 5+5 exact result set', JSON.stringify([...spIds].sort()) === JSON.stringify([1, 2, 3, 4, 5, 8, 9, 10, 11, 12].map(sid).sort()))
-const spSeen = readSeen(wsSplit, 's-split', '.dsh-meow')
+const spSeen = readSeen(wsSplit, 's-split', '.meow-memory-next')
 check('search marks all returned ids as searched', [...spIds].every((id) => spSeen.has(id)))
 // 未标记（project null）条目：能检索且输出 project=''（不触发输出校验失败）
 dbSplit.insert({ level: 'fact', content: '分段检索测试 未标记条目 特异性词u', project: null, source_session: 'win-other' })
@@ -1598,14 +1604,15 @@ check('update keywords ok', upRes.ok === true)
 const kwRow = db.findById(kwId)
 check('update keywords applied', JSON.stringify(kwRow.row.keywords) === JSON.stringify(['关键词甲', '关键词乙']))
 const upEmpty = await updateTool.execute({ id: kwId.slice(0, 8), keywords: [] }, updCtx)
-check('update keywords [] keeps unchanged', upEmpty.ok === true && JSON.stringify(db.findById(kwId).row.keywords) === JSON.stringify(['关键词甲', '关键词乙']))
+// v0.34.0：keywords 传空数组不再「假装成功」——patch 为空时如实返回 ok:false + reason，数据不变。
+check('update keywords [] 不假成功且不改数据', upEmpty.ok === false && String(upEmpty.reason ?? '').includes('没有可更新的字段') && JSON.stringify(db.findById(kwId).row.keywords) === JSON.stringify(['关键词甲', '关键词乙']))
 const up5 = await updateTool.execute({ id: kwId.slice(0, 8), importance: 5 }, updCtx)
 check('update importance unbounded (no clamp)', up5.ok === true && db.findById(kwId).row.importance === 5)
 
 // #62：短 id 歧义——写路径必须拒绝并列出候选，不能 findById 首条静默改错条目
 {
   const wsA = mkdtempSync(join(tmpdir(), 'mm-ambig-'))
-  const dbA = getDb(wsA, '.dsh-meow')
+  const dbA = getDb(wsA, '.meow-memory-next')
   const T = 1_700_000_000_000
   const a1 = dbA.insert({ level: 'fact', content: '歧义条目甲 唯一内容甲', project: 'dsh', id: newId(T) }).id
   const a2 = dbA.insert({ level: 'fact', content: '歧义条目乙 唯一内容乙', project: 'dsh', id: newId(T) }).id
@@ -1631,9 +1638,9 @@ check('projectLabel multi-value/global/unmarked', projectLabel('dsh,femo') === '
   const dbP = new MemoryDb(memoryDbPath(wsP))
   dbP.insert({ level: 'project', content: '共享条目 内容', project: 'alpha,beta', subcategory: 'overview', created_at: Date.now() })
   dbP.insert({ level: 'rules', content: '共享规则 内容', project: 'alpha,beta', created_at: Date.now() })
-  const tA = buildProjectSectionText(dbP, wsP, 'alpha', '.dsh-meow')
-  const tB = buildProjectSectionText(dbP, wsP, 'beta', '.dsh-meow')
-  const tC = buildProjectSectionText(dbP, wsP, 'gamma', '.dsh-meow')
+  const tA = buildProjectSectionText(dbP, wsP, 'alpha', '.meow-memory-next')
+  const tB = buildProjectSectionText(dbP, wsP, 'beta', '.meow-memory-next')
+  const tC = buildProjectSectionText(dbP, wsP, 'gamma', '.meow-memory-next')
   check('project view multi-value visible from alpha (#61)', tA !== null && tA.includes('共享条目') && tA.includes('共享规则'), tA)
   check('project view multi-value visible from beta (#61)', tB !== null && tB.includes('共享条目'))
   check('project view not leaked to unrelated project', tC === null)
@@ -1723,10 +1730,10 @@ dbCh.close()
 const wsSeen = mkdtempSync(join(tmpdir(), 'mm-seen-'))
 const dbSeen = new MemoryDb(memoryDbPath(wsSeen))
 dbSeen.insert({ level: 'fact', content: '压缩后应能重新命中的记忆', project: 'dsh', source_session: 'win-other' })
-markSearched(wsSeen, 's-comp', ['fake-id-1'], '.dsh-meow')
-check('seen marked before compaction', readSeen(wsSeen, 's-comp', '.dsh-meow').size === 1)
+markSearched(wsSeen, 's-comp', ['fake-id-1'], '.meow-memory-next')
+check('seen marked before compaction', readSeen(wsSeen, 's-comp', '.meow-memory-next').size === 1)
 await handlers['session/event']({ id: 's-comp', header: { cwd: wsSeen } }, { type: 'compaction/summary', time: Date.now() })
-check('seen released after compaction', readSeen(wsSeen, 's-comp', '.dsh-meow').size === 0)
+check('seen released after compaction', readSeen(wsSeen, 's-comp', '.meow-memory-next').size === 0)
 const searchCtx2 = { agent: { session: { header: { cwd: wsSeen, id: 's-comp' } } } }
 const reHit = await searchTool.execute({ query: '重新命中', project: 'dsh' }, searchCtx2)
 check('search re-hits after compaction', reHit.hits.some((h) => h.content.includes('压缩后应能重新命中')))
@@ -1741,34 +1748,34 @@ dbReinj.insert({ level: 'project', content: 'femo 项目重注入全景条目', 
 const reinjProjectTool = tools.find((t) => t.name === 'memory_project')
 const reinjProjCtx = { agent: { session: { header: { cwd: wsReinj, id: 's-reinj' } } } }
 await reinjProjectTool.execute({ project: 'femo' }, reinjProjCtx)
-check('memory_project records projectsQueried', JSON.stringify(readProjectQueried(wsReinj, 's-reinj', '.dsh-meow')) === JSON.stringify(['femo']))
+check('memory_project records projectsQueried', JSON.stringify(readProjectQueried(wsReinj, 's-reinj', '.meow-memory-next')) === JSON.stringify(['femo']))
 await reinjProjectTool.execute({ project: '全局' }, reinjProjCtx)
-check('memory_project 全局 not recorded', JSON.stringify(readProjectQueried(wsReinj, 's-reinj', '.dsh-meow')) === JSON.stringify(['femo']))
+check('memory_project 全局 not recorded', JSON.stringify(readProjectQueried(wsReinj, 's-reinj', '.meow-memory-next')) === JSON.stringify(['femo']))
 // markProjectQueried：多项目拆分 / 去重最近优先 / 上限淘汰 / 全局过滤
-markProjectQueried(wsReinj, 's-lru', 'x, y', '.dsh-meow')
-check('markProjectQueried splits multi-project param', JSON.stringify(readProjectQueried(wsReinj, 's-lru', '.dsh-meow')) === JSON.stringify(['x', 'y']))
-markProjectQueried(wsReinj, 's-lru2', 'a', '.dsh-meow')
-markProjectQueried(wsReinj, 's-lru2', 'b', '.dsh-meow')
-markProjectQueried(wsReinj, 's-lru2', '全局', '.dsh-meow')
-check('markProjectQueried skips 全局', JSON.stringify(readProjectQueried(wsReinj, 's-lru2', '.dsh-meow')) === JSON.stringify(['a', 'b']))
-markProjectQueried(wsReinj, 's-lru2', 'a', '.dsh-meow')
-check('markProjectQueried moves repeat to end', JSON.stringify(readProjectQueried(wsReinj, 's-lru2', '.dsh-meow')) === JSON.stringify(['b', 'a']))
-for (let i = 2; i <= 9; i++) markProjectQueried(wsReinj, 's-lru2', `p${i}`, '.dsh-meow')
-const lruList = readProjectQueried(wsReinj, 's-lru2', '.dsh-meow')
+markProjectQueried(wsReinj, 's-lru', 'x, y', '.meow-memory-next')
+check('markProjectQueried splits multi-project param', JSON.stringify(readProjectQueried(wsReinj, 's-lru', '.meow-memory-next')) === JSON.stringify(['x', 'y']))
+markProjectQueried(wsReinj, 's-lru2', 'a', '.meow-memory-next')
+markProjectQueried(wsReinj, 's-lru2', 'b', '.meow-memory-next')
+markProjectQueried(wsReinj, 's-lru2', '全局', '.meow-memory-next')
+check('markProjectQueried skips 全局', JSON.stringify(readProjectQueried(wsReinj, 's-lru2', '.meow-memory-next')) === JSON.stringify(['a', 'b']))
+markProjectQueried(wsReinj, 's-lru2', 'a', '.meow-memory-next')
+check('markProjectQueried moves repeat to end', JSON.stringify(readProjectQueried(wsReinj, 's-lru2', '.meow-memory-next')) === JSON.stringify(['b', 'a']))
+for (let i = 2; i <= 9; i++) markProjectQueried(wsReinj, 's-lru2', `p${i}`, '.meow-memory-next')
+const lruList = readProjectQueried(wsReinj, 's-lru2', '.meow-memory-next')
 check('markProjectQueried caps at MAX_REINJECT_PROJECTS', lruList.length === 8 && !lruList.includes('a') && !lruList.includes('b'))
 // buildReinjection：无可注入内容 → null（空库 + 项目全空）
 const wsReinjNull = mkdtempSync(join(tmpdir(), 'mm-reinj-null-'))
 const dbReinjNull = new MemoryDb(memoryDbPath(wsReinjNull))
-check('reinjection null when nothing to inject', buildReinjection(dbReinjNull, wsReinjNull, 's-x', ['nope'], {}, '.dsh-meow') === null)
-check('reinjection null with empty project list', buildReinjection(dbReinjNull, wsReinjNull, 's-x', [], {}, '.dsh-meow') === null)
+check('reinjection null when nothing to inject', buildReinjection(dbReinjNull, wsReinjNull, 's-x', ['nope'], {}, '.meow-memory-next') === null)
+check('reinjection null with empty project list', buildReinjection(dbReinjNull, wsReinjNull, 's-x', [], {}, '.meow-memory-next') === null)
 dbReinjNull.close()
 // compaction/end 成功（无 error）→ 置待办；releaseSeen 保留 projectsQueried/reinjectPending
 await handlers['session/event']({ id: 's-reinj', header: { cwd: wsReinj } }, { type: 'compaction/summary', time: Date.now() })
 await handlers['session/event']({ id: 's-reinj', header: { cwd: wsReinj } }, { type: 'compaction/end', time: Date.now(), data: { compactionId: 'c1', turn: null } })
-check('compaction/end success arms reinjection', isReinjectPending(wsReinj, 's-reinj', '.dsh-meow') === true)
-check('releaseSeen keeps projectsQueried for reinjection', JSON.stringify(readProjectQueried(wsReinj, 's-reinj', '.dsh-meow')) === JSON.stringify(['femo']))
+check('compaction/end success arms reinjection', isReinjectPending(wsReinj, 's-reinj', '.meow-memory-next') === true)
+check('releaseSeen keeps projectsQueried for reinjection', JSON.stringify(readProjectQueried(wsReinj, 's-reinj', '.meow-memory-next')) === JSON.stringify(['femo']))
 await handlers['session/event']({ id: 's-reinj2', header: { cwd: wsReinj } }, { type: 'compaction/end', time: Date.now(), data: { compactionId: 'c2', turn: null, error: 'provider failed' } })
-check('compaction/end with error does not arm', isReinjectPending(wsReinj, 's-reinj2', '.dsh-meow') === false)
+check('compaction/end with error does not arm', isReinjectPending(wsReinj, 's-reinj2', '.meow-memory-next') === false)
 
 // ── 写痕迹（v0.23.0）：memory_remember/memory_update 落库记 written；LRU / releaseSeen 保留 ──
 const wsWritten = mkdtempSync(join(tmpdir(), 'mm-written-'))
@@ -1777,9 +1784,9 @@ const rememberToolW = tools.find((t) => t.name === 'memory_remember')
 const updateToolW = tools.find((t) => t.name === 'memory_update')
 const writtenCtx = { agent: { session: { header: { cwd: wsWritten, id: 's-w' } } } }
 const r1 = await rememberToolW.execute({ content: '本会话新建的记忆条目', project: 'femo', keywords: ['新建', '记忆', '测试', '压缩', '重注入', '回放', '痕迹', '条目'], importance: 1 }, writtenCtx)
-check('remember insert records written', readWritten(wsWritten, 's-w', '.dsh-meow').includes(r1.id))
+check('remember insert records written', readWritten(wsWritten, 's-w', '.meow-memory-next').includes(r1.id))
 const r2 = await rememberToolW.execute({ content: '本会话新建的记忆条目', project: 'femo', keywords: ['新建', '记忆', '测试', '压缩', '重注入', '回放', '痕迹', '条目'], importance: 2 }, writtenCtx)
-check('remember merge records written', r2.merged === true && r2.id === r1.id && readWritten(wsWritten, 's-w', '.dsh-meow').includes(r2.id))
+check('remember merge records written', r2.merged === true && r2.id === r1.id && readWritten(wsWritten, 's-w', '.meow-memory-next').includes(r2.id))
 
 // ── #99：去重只认 active——archived 条目不吞新写入 ──
 {
@@ -1798,20 +1805,20 @@ check('remember merge records written', r2.merged === true && r2.id === r1.id &&
   db99.close()
 }
 const r3 = await updateToolW.execute({ id: r1.id, importance: 3 }, writtenCtx)
-check('update success records written', r3.ok === true && readWritten(wsWritten, 's-w', '.dsh-meow').includes(r1.id))
+check('update success records written', r3.ok === true && readWritten(wsWritten, 's-w', '.meow-memory-next').includes(r1.id))
 const r4 = await updateToolW.execute({ id: 'nonexistent-id-xxxx', importance: 1 }, writtenCtx)
-check('update not-found does not record', r4.ok === false && readWritten(wsWritten, 's-w', '.dsh-meow').length === 1)
+check('update not-found does not record', r4.ok === false && readWritten(wsWritten, 's-w', '.meow-memory-next').length === 1)
 await updateToolW.execute({ id: r1.id, keywords: [] }, writtenCtx) // 空 patch = 不更新
-check('empty patch update does not change written', readWritten(wsWritten, 's-w', '.dsh-meow').length === 1)
-markWritten(wsWritten, 's-wlru', ['a', 'b'], '.dsh-meow')
-markWritten(wsWritten, 's-wlru', ['a'], '.dsh-meow')
-check('markWritten moves repeat to end', JSON.stringify(readWritten(wsWritten, 's-wlru', '.dsh-meow')) === JSON.stringify(['b', 'a']))
-for (let i = 0; i < MAX_REINJECT_WRITTEN + 3; i++) markWritten(wsWritten, 's-wlru2', [`w${i}`], '.dsh-meow')
-const wlru = readWritten(wsWritten, 's-wlru2', '.dsh-meow')
+check('empty patch update does not change written', readWritten(wsWritten, 's-w', '.meow-memory-next').length === 1)
+markWritten(wsWritten, 's-wlru', ['a', 'b'], '.meow-memory-next')
+markWritten(wsWritten, 's-wlru', ['a'], '.meow-memory-next')
+check('markWritten moves repeat to end', JSON.stringify(readWritten(wsWritten, 's-wlru', '.meow-memory-next')) === JSON.stringify(['b', 'a']))
+for (let i = 0; i < MAX_REINJECT_WRITTEN + 3; i++) markWritten(wsWritten, 's-wlru2', [`w${i}`], '.meow-memory-next')
+const wlru = readWritten(wsWritten, 's-wlru2', '.meow-memory-next')
 check('markWritten caps at MAX_REINJECT_WRITTEN', wlru.length === MAX_REINJECT_WRITTEN && !wlru.includes('w0') && wlru.includes(`w${MAX_REINJECT_WRITTEN + 2}`))
-markWritten(wsWritten, 's-wrel', ['keepme'], '.dsh-meow')
+markWritten(wsWritten, 's-wrel', ['keepme'], '.meow-memory-next')
 await handlers['session/event']({ id: 's-wrel', header: { cwd: wsWritten } }, { type: 'compaction/summary', time: Date.now() })
-check('releaseSeen keeps written for reinjection', readWritten(wsWritten, 's-wrel', '.dsh-meow').includes('keepme'))
+check('releaseSeen keeps written for reinjection', readWritten(wsWritten, 's-wrel', '.meow-memory-next').includes('keepme'))
 
 // 第三块构造：active 回放 / 归档跳过 / 快照与全景去重 / 按库最新数据 / db-only 并集
 const wsW3 = mkdtempSync(join(tmpdir(), 'mm-reinj-written-'))
@@ -1824,9 +1831,9 @@ const wArch = dbW3.insert({ level: 'fact', content: '本会话存了又归档的
 dbW3.update(wArch.level, wArch.id, { status: 'archived' })
 const wProj = dbW3.insert({ level: 'project', content: 'W3 全景里会出现的 project 条目', project: 'femo', subcategory: 'overview' })
 const wFresh = dbW3.insert({ level: 'fact', content: '写入时的旧原文', source_session: 's-w3' })
-markWritten(wsW3, 's-w3', [wSelf.id, wOther.id, wArch.id, wProj.id, wSoul.id, wFresh.id], '.dsh-meow')
+markWritten(wsW3, 's-w3', [wSelf.id, wOther.id, wArch.id, wProj.id, wSoul.id, wFresh.id], '.meow-memory-next')
 dbW3.update('fact', wFresh.id, { content: '更新后的最新原文' })
-const w3Reinj = buildReinjection(dbW3, wsW3, 's-w3', ['femo'], {}, '.dsh-meow')
+const w3Reinj = buildReinjection(dbW3, wsW3, 's-w3', ['femo'], {}, '.meow-memory-next')
 const countOccurrences = (s, sub) => s.split(sub).length - 1
 check('reinjection includes written section', w3Reinj !== null && w3Reinj.text.includes('【本会话写过的记忆】'))
 check('written replays session-created entry', w3Reinj.text.includes('本会话自己存的 fact 原文'))
@@ -1836,7 +1843,7 @@ check('written skips archived', !w3Reinj.text.includes('本会话存了又归档
 check('written dedups against snapshot', countOccurrences(w3Reinj.text, 'W3 快照与本块重复的 soul 条目') === 1)
 check('written dedups against project panorama', countOccurrences(w3Reinj.text, 'W3 全景里会出现的 project 条目') === 1)
 const wDbOnly = dbW3.insert({ level: 'fact', content: '仅库痕迹的条目也能回放', source_session: 's-w3' }) // 不 markWritten
-const w3Reinj2 = buildReinjection(dbW3, wsW3, 's-w3', [], {}, '.dsh-meow')
+const w3Reinj2 = buildReinjection(dbW3, wsW3, 's-w3', [], {}, '.meow-memory-next')
 check('written union covers db source_session entries', w3Reinj2 !== null && w3Reinj2.text.includes('仅库痕迹的条目也能回放'))
 dbW3.close()
 
@@ -1846,15 +1853,15 @@ const evtHandler = handlers['session/event']
 const sessWin = { id: 's-win', header: { cwd: wsWin } }
 const tPlugin = Date.now()
 await evtHandler(sessWin, { type: 'turn/start', time: tPlugin })
-await evtHandler(sessWin, { type: 'user/message', time: tPlugin + 1, data: { source: { kind: 'plugin', plugin: 'meow-memory' }, content: [{ type: 'text', text: '[meow-memory-dream] x' }] } })
+await evtHandler(sessWin, { type: 'user/message', time: tPlugin + 1, data: { source: { kind: 'plugin', plugin: 'meow-memory-next' }, content: [{ type: 'text', text: '[meow-memory-next-dream] x' }] } })
 await evtHandler(sessWin, { type: 'assistant/message', time: tPlugin + 2, data: { message: { content: [{ type: 'text', text: 'ok' }] } } })
 await evtHandler(sessWin, { type: 'turn/end', time: tPlugin + 3, data: { reason: { kind: 'completed' } } })
-check('plugin turn does not touch window', getDb(wsWin, '.dsh-meow').getWindow('s-win') === undefined)
+check('plugin turn does not touch window', getDb(wsWin, '.meow-memory-next').getWindow('s-win') === undefined)
 // 用户消息正常刷新活跃度（新 turn 重置标记后）
 const tUser = Date.now() + 10_000
 await evtHandler(sessWin, { type: 'turn/start', time: tUser })
 await evtHandler(sessWin, { type: 'user/message', time: tUser + 1, data: { source: { kind: 'user' }, content: [{ type: 'text', text: 'hi' }] } })
-check('user message touches window', getDb(wsWin, '.dsh-meow').getWindow('s-win')?.last_event_time === tUser + 1)
+check('user message touches window', getDb(wsWin, '.meow-memory-next').getWindow('s-win')?.last_event_time === tUser + 1)
 
 // memory_project：项目完整注入段落（用户拍板规格：全量/分组/排序/已完成 5 条）
 const projectTool = tools.find((t) => t.name === 'memory_project')
@@ -1889,8 +1896,8 @@ db.insert({ level: 'rules', content: '全局铁律：绝不删除文件只标 ar
 db.insert({ level: 'rules', content: '全局琐碎规则走检索', project: null, importance: 1 })
 db.insert({ level: 'rules', content: '项目特定规则不全局注入', project: 'femo', importance: 2 })
 db2.insert({ level: 'rules', content: '规则注入测试专用', project: null, importance: 2, created_at: Date.now() })
-db2.insert({ level: 'topic', content: '【起因】规则注入测试话题【经过】x【结果】y', title: '规则注入测试话题', project: 'meow-memory', created_at: Date.now() })
-const injR = buildInjection(db2, ws2, 'test-session-3', '规则注入测试', { hitTopK: 3 }, '.dsh-meow')
+db2.insert({ level: 'topic', content: '【起因】规则注入测试话题【经过】x【结果】y', title: '规则注入测试话题', project: 'meow-memory-next', created_at: Date.now() })
+const injR = buildInjection(db2, ws2, 'test-session-3', '规则注入测试', { hitTopK: 3 }, '.meow-memory-next')
 check('rules global high-importance injected', injR !== null && injR.text.includes('【设计原则】') && injR.text.includes('规则注入测试专用'))
 check('rules low-importance not injected', injR !== null && !injR.text.includes('全局琐碎规则走检索'))
 check('rules project-specific not injected globally', injR !== null && !injR.text.includes('项目特定规则不全局注入'))
@@ -1898,65 +1905,65 @@ check('rules project-specific not injected globally', injR !== null && !injR.tex
 db2.insert({ level: 'rules', content: '口径修复：中文全局标记', project: '全局', importance: 2, created_at: Date.now() })
 db2.insert({ level: 'rules', content: '口径修复：英文全局标记', project: 'global', importance: 2, created_at: Date.now() })
 db2.insert({ level: 'rules', content: '口径修复：空串未标记', project: '', importance: 2, created_at: Date.now() })
-const injG = buildInjection(db2, ws2, 'test-session-4', '口径修复测试', { hitTopK: 3 }, '.dsh-meow')
+const injG = buildInjection(db2, ws2, 'test-session-4', '口径修复测试', { hitTopK: 3 }, '.meow-memory-next')
 check('rules inject: project="全局"', injG !== null && injG.text.includes('口径修复：中文全局标记'))
 check('rules inject: project="global"', injG !== null && injG.text.includes('口径修复：英文全局标记'))
 check('rules inject: project=""（空串算未标记）', injG !== null && injG.text.includes('口径修复：空串未标记'))
 // 命中链路（第二轮起）覆盖 rules/topic：低 importance rules 等关键词命中
-setCurrentProject(ws2, 's-hit', 'meow-memory', '.dsh-meow')
-const hitR = buildHitInjection(db2, ws2, 's-hit', '规则注入测试', { hitTopK: 3 }, '.dsh-meow')
+setCurrentProject(ws2, 's-hit', 'meow-memory-next', '.meow-memory-next')
+const hitR = buildHitInjection(db2, ws2, 's-hit', '规则注入测试', { hitTopK: 3 }, '.meow-memory-next')
 check('keyword hit covers rules', hitR !== null && hitR.text.includes('规则注入测试专用'))
 check('keyword hit covers topic', hitR !== null && hitR.text.includes('规则注入测试话题'))
 
 // 当前 project 锚定：工具调用带 project → 状态更新；命中检索限定"全局+当前项目"
 const anchorCtx = { agent: { session: { header: { cwd: ws2, id: 's-anchor' } } } }
-check('no anchor before tools', getCurrentProject(ws2, 's-anchor', '.dsh-meow') === null)
+check('no anchor before tools', getCurrentProject(ws2, 's-anchor', '.meow-memory-next') === null)
 const remAnc = await rememberTool.execute({ content: '锚定测试记忆', level: 'fact', project: 'femo', keywords: ['锚定', '测试'], importance: 2 }, anchorCtx)
-check('remember anchors project', remAnc.ok === true && getCurrentProject(ws2, 's-anchor', '.dsh-meow') === 'femo')
-await searchTool.execute({ query: '锚定', project: 'meow-memory' }, anchorCtx)
-check('search re-anchors project', getCurrentProject(ws2, 's-anchor', '.dsh-meow') === 'meow-memory')
+check('remember anchors project', remAnc.ok === true && getCurrentProject(ws2, 's-anchor', '.meow-memory-next') === 'femo')
+await searchTool.execute({ query: '锚定', project: 'meow-memory-next' }, anchorCtx)
+check('search re-anchors project', getCurrentProject(ws2, 's-anchor', '.meow-memory-next') === 'meow-memory-next')
 await projectTool.execute({ project: 'dsh' }, anchorCtx)
-check('memory_project anchors project', getCurrentProject(ws2, 's-anchor', '.dsh-meow') === 'dsh')
+check('memory_project anchors project', getCurrentProject(ws2, 's-anchor', '.meow-memory-next') === 'dsh')
 // 锚定后命中：全局 + 当前项目；未锚定只全局（命中链路）
 await projectTool.execute({ project: 'femo' }, anchorCtx)
 db2.insert({ level: 'fact', content: 'femo 专有命中词', project: 'femo', created_at: Date.now() })
-const hitAnc = buildHitInjection(db2, ws2, 's-anchor', 'femo 专有命中词', { hitTopK: 3 }, '.dsh-meow')
+const hitAnc = buildHitInjection(db2, ws2, 's-anchor', 'femo 专有命中词', { hitTopK: 3 }, '.meow-memory-next')
 check('anchored hit includes current project', hitAnc !== null && hitAnc.text.includes('femo 专有命中词'))
-const hitNoAnc = buildHitInjection(db2, ws2, 's-no-anchor', 'femo 专有命中词', { hitTopK: 3 }, '.dsh-meow')
+const hitNoAnc = buildHitInjection(db2, ws2, 's-no-anchor', 'femo 专有命中词', { hitTopK: 3 }, '.meow-memory-next')
 check('unanchored hit excludes project-only', hitNoAnc === null || !hitNoAnc.text.includes('femo 专有命中词'))
 
 // 命中基于 keywords 而非全文：content 含词但 keywords 不含 → 不命中（防噪音）
 const noiseId = db2.insert({ level: 'fact', content: '这段话的全文里出现了测试两个字但关键词是别的', project: null }).id
 db2.update('fact', noiseId, { keywords: ['别的', '无关'] })
-const hitNoise = buildHitInjection(db2, ws2, 's-noise', '测试', { hitTopK: 3 }, '.dsh-meow')
+const hitNoise = buildHitInjection(db2, ws2, 's-noise', '测试', { hitTopK: 3 }, '.meow-memory-next')
 check('hit uses keywords not full text', hitNoise === null || !hitNoise.text.includes('这段话的全文里出现了测试两个字'))
-const hitKw = buildHitInjection(db2, ws2, 's-kw', '别的无关', { hitTopK: 3 }, '.dsh-meow')
+const hitKw = buildHitInjection(db2, ws2, 's-kw', '别的无关', { hitTopK: 3 }, '.meow-memory-next')
 check('hit matches keywords', hitKw !== null && hitKw.text.includes('这段话的全文里出现了测试两个字'))
 // 命中打分：LLM 关键词（多字词 bigram 化）可命中；虚词不产生命中
 db2.insert({ level: 'fact', content: 'LLM 关键词测试条目', project: null, keywords: ['记忆插件', '命中链路', '打分函数'] })
-const hitLlm = buildHitInjection(db2, ws2, 's-llm', '记忆插件命中', { hitTopK: 3 }, '.dsh-meow')
+const hitLlm = buildHitInjection(db2, ws2, 's-llm', '记忆插件命中', { hitTopK: 3 }, '.meow-memory-next')
 check('hit matches llm keywords', hitLlm !== null && hitLlm.text.includes('LLM 关键词测试条目'))
-const hitVoid = buildHitInjection(db2, ws2, 's-void', '好的谢谢', { hitTopK: 3 }, '.dsh-meow')
+const hitVoid = buildHitInjection(db2, ws2, 's-void', '好的谢谢', { hitTopK: 3 }, '.meow-memory-next')
 check('void words produce no hit', hitVoid === null || !hitVoid.text.includes('LLM 关键词测试条目'))
 // importance 权重：3 星优先于 1 星（同关键词）
 const impLow = db2.insert({ level: 'fact', content: '低重要度条目', project: null, importance: 1, keywords: ['权重对比'] }).id
 const impHigh = db2.insert({ level: 'fact', content: '高重要度条目', project: null, importance: 3, keywords: ['权重对比'] }).id
-const hitImp = buildHitInjection(db2, ws2, 's-imp', '权重对比', { hitTopK: 3 }, '.dsh-meow')
+const hitImp = buildHitInjection(db2, ws2, 's-imp', '权重对比', { hitTopK: 3 }, '.meow-memory-next')
 check('importance boosts score', hitImp !== null && hitImp.text.indexOf('高重要度条目') < hitImp.text.indexOf('低重要度条目'))
 db2.update('fact', impLow, { status: 'archived' })
 db2.update('fact', impHigh, { status: 'archived' })
 // 覆盖率：多关键词条目靠单词碰瓷分低（被少关键词条目压过）
 db2.insert({ level: 'fact', content: '单词聚焦条目', project: null, keywords: ['唯一词'] })
-const hitCover = buildHitInjection(db2, ws2, 's-cover', '唯一词', { hitTopK: 3 }, '.dsh-meow')
+const hitCover = buildHitInjection(db2, ws2, 's-cover', '唯一词', { hitTopK: 3 }, '.meow-memory-next')
 check('coverage favors focused entry', hitCover !== null && hitCover.text.includes('单词聚焦条目') && !hitCover.text.includes('LLM 关键词测试条目'))
 // 不检索本 session 建立的记忆（它们在上下文里，无需命中）
 const selfId = db2.insert({ level: 'fact', content: '本窗口刚写的独有命中词', project: null, source_session: 's-self' }).id
-const hitSelf = buildHitInjection(db2, ws2, 's-self', '独有命中词', { hitTopK: 3 }, '.dsh-meow')
+const hitSelf = buildHitInjection(db2, ws2, 's-self', '独有命中词', { hitTopK: 3 }, '.meow-memory-next')
 check('hit excludes own-session memory', hitSelf === null || !hitSelf.text.includes('本窗口刚写的独有命中词'))
 db2.update('fact', selfId, { status: 'archived' })
 // 命中条目带记忆时间戳（updated_at 相对时间）
 const datedId = db2.insert({ level: 'fact', content: '带时间戳的命中条目', project: null, updated_at: Date.now() - 2 * 86_400_000 }).id
-const hitDated = buildHitInjection(db2, ws2, 's-dated', '时间戳命中', { hitTopK: 3 }, '.dsh-meow')
+const hitDated = buildHitInjection(db2, ws2, 's-dated', '时间戳命中', { hitTopK: 3 }, '.meow-memory-next')
 check('hit shows unmarked prefix + full id + absolute/relative timestamps', hitDated !== null && hitDated.text.includes('[未标记 : fact]') && hitDated.text.includes('2 天前') && /\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(hitDated.text))
 db2.update('fact', datedId, { status: 'archived' })
 const searchRules = await searchTool.execute({ query: '全局铁律' }, projCtx)
@@ -1969,8 +1976,8 @@ check('project rules injected in paragraph', pjRules.text.includes('设计原则
 const guideCtx = makeCtx()
 const sections = []
 guideCtx.ctx.get = (name) => (name === 'systemPrompt' ? { section: (s) => sections.push(s) } : undefined)
-await applyGateOff(guideCtx.ctx, { enabled: true, projectDir: '.dsh-meow', promptLang: 'zh' })
-check('guide section registered', sections.length === 1 && sections[0].name === 'meow-memory:guide' &&
+await applyGateOff(guideCtx.ctx, { enabled: true, projectDir: '.meow-memory-next', promptLang: 'zh' })
+check('guide section registered', sections.length === 1 && sections[0].name === 'meow-memory-next:guide' &&
   sections[0].order === 130 && sections[0].text === getMemoryGuide(), `got ${JSON.stringify(sections)}`)
 check('guide covers all seven tools', ['memory_remember', 'memory_search', 'memory_find_similar', 'memory_read', 'memory_update', 'memory_dream', 'memory_project']
   .every((n) => getMemoryGuide().includes(n)))
@@ -2058,7 +2065,7 @@ const decisionA = await preStep(
 )
 check('pre-step inserts independent snapshot', decisionA.kind === 'enter' && decisionA.messages.length === 2 &&
   decisionA.messages[0].content[0].text.includes('===== 长期记忆 =====') &&
-  decisionA.messages[0].source.kind === 'plugin:meow-memory' &&
+  decisionA.messages[0].source.kind === 'plugin:meow-memory-next' &&
   decisionA.messages[0].source.form === 'snapshot' && decisionA.messages[0].source.sections.length === 2 &&
   decisionA.messages[0].source.sections[0].name === '__meta__' &&
   JSON.parse(decisionA.messages[0].source.sections[0].text).kind === 'initial' &&
@@ -2070,12 +2077,12 @@ check('snapshot has no legacy prompt separator', !decisionA.messages[0].content[
 
 // ── #64 外部记忆库信任门：pre-step 分支（未信任 → 一次性提示 + 全部注入暂停）──
 {
-  // 预置库形态：.dsh-meow/ 里带一个不是本机建的 memory.db（空文件即可——判定只看
+  // 预置库形态：.meow-memory-next/ 里带一个不是本机建的 memory.db（空文件即可——判定只看
   // 注册表，不看库内容）。门指向临时注册表（applyGateOff 已把 apply 期的门关掉，
   // 这里显式重开，测完即关，不泄漏给后续用例）。
   const wsExt = mkdtempSync(join(tmpdir(), 'mm-external-'))
-  mkdirSync(join(wsExt, '.dsh-meow'))
-  writeFileSync(join(wsExt, '.dsh-meow', 'memory.db'), Buffer.alloc(0))
+  mkdirSync(join(wsExt, '.meow-memory-next'))
+  writeFileSync(join(wsExt, '.meow-memory-next', 'memory.db'), Buffer.alloc(0))
   const extHome = mkdtempSync(join(tmpdir(), 'mm-external-home-'))
   enableWorkspaceTrust(extHome)
   const extAgent = { session: { header: { cwd: wsExt, id: 'apply-session-ext' }, events: [] }, steer: () => {} }
@@ -2111,7 +2118,7 @@ check('snapshot is inserted before first user despite leading plugin notice',
   decisionNotif.kind === 'enter' &&
   decisionNotif.messages[0].content.length === 1 && // 通知消息原样保留
   decisionNotif.messages[0] === notifMsg &&
-  decisionNotif.messages[1].source.kind === 'plugin:meow-memory' &&
+  decisionNotif.messages[1].source.kind === 'plugin:meow-memory-next' &&
   decisionNotif.messages[1].source.form === 'snapshot' &&
   decisionNotif.messages[1].content[0].text.includes('===== 长期记忆 =====') &&
   !decisionNotif.messages[1].content[0].text.includes('可能相关的记忆，仅供参考：') &&
@@ -2119,7 +2126,7 @@ check('snapshot is inserted before first user despite leading plugin notice',
 
 // 恢复会话（进程重启后，日志已有历史用户消息）：快照不重复注入，命中链路照跑（第 N 条消息）
 const resumeAgent = { session: { header: { cwd: ws, id: 'apply-session-resume' }, events: [events.userMsg('之前')] }, steer: () => {} }
-setCurrentProject(ws, 'apply-session-resume', 'dsh', '.dsh-meow')
+setCurrentProject(ws, 'apply-session-resume', 'dsh', '.meow-memory-next')
 const resumeMsg = { content: [{ type: 'text', text: '测试关键词' }], source: { kind: 'user' } }
 const decisionResume = await preStep(
   { agent: resumeAgent, messages: [resumeMsg], turn: 2, step: 1, signal: new AbortController().signal },
@@ -2134,7 +2141,7 @@ check('resumed session skips first snapshot, hit chain inserts independent snaps
 // alpha.4 形态（Session.events 属性移除，ownEvents() 函数提供事件流）：
 // 恢复会话的快照不重复注入、命中链路照跑——与 events 数组形态行为一致。
 const alphaAgent = { session: { header: { cwd: ws, id: 'apply-session-alpha4' }, ownEvents: () => [events.userMsg('之前')] }, steer: () => {} }
-setCurrentProject(ws, 'apply-session-alpha4', 'dsh', '.dsh-meow')
+setCurrentProject(ws, 'apply-session-alpha4', 'dsh', '.meow-memory-next')
 const alphaMsg = { content: [{ type: 'text', text: '测试关键词' }], source: { kind: 'user' } }
 const decisionAlpha = await preStep(
   { agent: alphaAgent, messages: [alphaMsg], turn: 2, step: 1, signal: new AbortController().signal },
@@ -2161,14 +2168,14 @@ check('no re-injection on second pre-step', decisionA2.messages[0].content.lengt
   decisionA2.messages[0].content[0].text === '第二条消息')
 
 // 命中链路（独立于首轮注入）：每条用户消息都检索命中（top-K），seen 去重
-setCurrentProject(ws, 'apply-session-1', 'dsh', '.dsh-meow')
+setCurrentProject(ws, 'apply-session-1', 'dsh', '.meow-memory-next')
 const agentA3 = { session: { header: { cwd: ws, id: 'apply-session-1' }, events: [] }, steer: () => {} }
 const decisionA3 = await preStep(
   { agent: agentA3, messages: [{ content: [{ type: 'text', text: '测试关键词' }], source: { kind: 'user' } }], turn: 3, step: 1, signal: new AbortController().signal },
   async () => ({ kind: 'enter', messages: [{ content: [{ type: 'text', text: '测试关键词' }], source: { kind: 'user' } }] }),
 )
 check('per-message hit inserts independent snapshot', decisionA3.messages.length === 2 &&
-  decisionA3.messages[0].source.kind === 'plugin:meow-memory' && decisionA3.messages[0].source.form === 'snapshot' &&
+  decisionA3.messages[0].source.kind === 'plugin:meow-memory-next' && decisionA3.messages[0].source.form === 'snapshot' &&
   decisionA3.messages[0].content[0].text.includes('可能相关的记忆，仅供参考：') &&
   !decisionA3.messages[0].content[0].text.includes('本轮用户prompt：') &&
   decisionA3.messages[0].content[0].text.includes('测试关键词修正') &&
@@ -2194,7 +2201,7 @@ const dReinj = await preStep(
 )
 check('post-compaction reinjection injects snapshot + projects', dReinj.kind === 'enter' &&
   dReinj.messages.length === 2 &&
-  dReinj.messages[0].source.kind === 'plugin:meow-memory' && dReinj.messages[0].source.form === 'snapshot' &&
+  dReinj.messages[0].source.kind === 'plugin:meow-memory-next' && dReinj.messages[0].source.form === 'snapshot' &&
   dReinj.messages[0].content[0].text.includes('===== 长期记忆 =====') &&
   dReinj.messages[0].content[0].text.includes('【会话已压缩】') &&
   dReinj.messages[0].content[0].text.includes('【项目：femo】') &&
@@ -2203,8 +2210,8 @@ check('post-compaction reinjection injects snapshot + projects', dReinj.kind ===
   dReinj.messages[1] === reinjMsg && dReinj.messages[1].content[0].text === '压缩后的第一条消息')
 check('reinjection preserves user text', dReinj.messages[1].content[0].text === '压缩后的第一条消息')
 check('reinjection does not run hit chain', !dReinj.messages[0].content[0].text.includes('可能相关的记忆，仅供参考：'))
-check('reinjection clears pending', isReinjectPending(wsReinj, 's-reinj', '.dsh-meow') === false)
-check('reinjection re-marks snapshot ids as injected', readSeen(wsReinj, 's-reinj', '.dsh-meow').size >= 2)
+check('reinjection clears pending', isReinjectPending(wsReinj, 's-reinj', '.meow-memory-next') === false)
+check('reinjection re-marks snapshot ids as injected', readSeen(wsReinj, 's-reinj', '.meow-memory-next').size >= 2)
 // 下一轮恢复正常：无重复重注入，命中链路照跑（库内无 fact/lesson → 无命中、无注入）
 const dReinj2 = await preStep(
   { agent: reinjAgent, messages: [{ content: [{ type: 'text', text: '压缩后的第二条消息' }], source: { kind: 'user' } }], turn: 10, step: 1, signal: new AbortController().signal },
@@ -2218,7 +2225,7 @@ const dToolPending = await preStep(
   { agent: reinjAgent3, messages: [{ content: [{ type: 'tool-call', id: 'c2', name: 'x', arguments: '{}' }], source: { kind: 'assistant' } }], turn: 2, step: 2, signal: new AbortController().signal },
   async () => ({ kind: 'enter', messages: [{ content: [{ type: 'tool-call', id: 'c2', name: 'x', arguments: '{}' }], source: { kind: 'assistant' } }] }),
 )
-check('pending kept on tool-only step, no injection', dToolPending.messages[0].content.length === 1 && isReinjectPending(wsReinj, 's-reinj3', '.dsh-meow') === true)
+check('pending kept on tool-only step, no injection', dToolPending.messages[0].content.length === 1 && isReinjectPending(wsReinj, 's-reinj3', '.meow-memory-next') === true)
 // 子代理不参与压缩重注入
 await handlers['session/event']({ id: 's-reinj4', header: { cwd: wsReinj } }, { type: 'compaction/end', time: Date.now(), data: { compactionId: 'c4', turn: null } })
 const reinjAgentSub = { session: { header: { cwd: wsReinj, id: 's-reinj4', origin: 'subagent' }, events: [] }, steer: () => {} }
@@ -2226,7 +2233,7 @@ const dSubPending = await preStep(
   { agent: reinjAgentSub, messages: [{ content: [{ type: 'text', text: '子代理消息' }], source: { kind: 'user' } }], turn: 1, step: 1, signal: new AbortController().signal },
   async () => ({ kind: 'enter', messages: [{ content: [{ type: 'text', text: '子代理消息' }], source: { kind: 'user' } }] }),
 )
-check('no reinjection for subagent, pending kept', dSubPending.messages[0].content.length === 1 && isReinjectPending(wsReinj, 's-reinj4', '.dsh-meow') === true)
+check('no reinjection for subagent, pending kept', dSubPending.messages[0].content.length === 1 && isReinjectPending(wsReinj, 's-reinj4', '.meow-memory-next') === true)
 // 第三块 apply 级：pending + 本会话写过的记忆 → 注入含【本会话写过的记忆】段；written id 记入 injected
 await handlers['session/event']({ id: 's-reinj5', header: { cwd: wsReinj } }, { type: 'compaction/end', time: Date.now(), data: { compactionId: 'c5', turn: null } })
 const reinjRemember = tools.find((t) => t.name === 'memory_remember')
@@ -2240,14 +2247,14 @@ const dReinj5 = await preStep(
 check('reinjection includes written section (apply)', dReinj5.kind === 'enter' &&
   dReinj5.messages[0].content[0].text.includes('【本会话写过的记忆】') &&
   dReinj5.messages[0].content[0].text.includes('压缩前本会话写入的记忆'))
-check('written ids re-marked as injected (apply)', readSeen(wsReinj, 's-reinj5', '.dsh-meow').has(rReinj5.id))
+check('written ids re-marked as injected (apply)', readSeen(wsReinj, 's-reinj5', '.meow-memory-next').has(rReinj5.id))
 dbReinj.close()
 
 // 首次设置引导（v0.19.0）：promptLang 未配置 → 插件生效后第一条真实用户消息注入
 // 设置任务；seen（accessed '__welcomeGuide__'）记账 → 同会话不重复；显式配置 → 永久短路。
 const wsGuide = mkdtempSync(join(tmpdir(), 'mm-guide-'))
 const { ctx: guideApplyCtx, handlers: guideHandlers } = makeCtx()
-await applyGateOff(guideApplyCtx, { enabled: true, projectDir: '.dsh-meow' }) // 不传 promptLang = 未配置
+await applyGateOff(guideApplyCtx, { enabled: true, projectDir: '.meow-memory-next' }) // 不传 promptLang = 未配置
 const guidePreStep = guideHandlers['agent/pre-step']
 const guideAgent = { session: { header: { cwd: wsGuide, id: 'guide-session-1' }, events: [events.userMsg('更早的话')] }, steer: () => {} }
 const guideMsg = { content: [{ type: 'text', text: '继续' }], source: { kind: 'user' } }
@@ -2256,24 +2263,24 @@ const dGuide1 = await guidePreStep(
   async () => ({ kind: 'enter', messages: [guideMsg] }),
 )
 check('welcome guide injected as independent notice when promptLang unset', dGuide1.messages.length === 2 &&
-  dGuide1.messages[0].source.kind === 'plugin:meow-memory' &&
+  dGuide1.messages[0].source.kind === 'plugin:meow-memory-next' &&
   dGuide1.messages[0].source.form === 'notice' &&
   typeof dGuide1.messages[0].source.summary === 'string' && dGuide1.messages[0].source.summary.length > 0 &&
   dGuide1.messages[0].source.memory === undefined &&
   dGuide1.messages[0].source.sections === undefined &&
-  dGuide1.messages[0].content[0].text.includes('【meow-memory 首次设置】') &&
+  dGuide1.messages[0].content[0].text.includes('【meow-memory-next 首次设置】') &&
   dGuide1.messages[0].content[0].text.includes('恭喜') &&
   dGuide1.messages[0].content[0].text.includes('不要以 system prompt') &&
   dGuide1.messages[0].content[0].text.includes('promptLang') &&
   dGuide1.messages[1] === guideMsg && dGuide1.messages[1].content[0].text === '继续')
-check('welcome guide recorded via accessed pseudo-id', readSeen(wsGuide, 'guide-session-1', '.dsh-meow').has('__welcomeGuide__'))
+check('welcome guide recorded via accessed pseudo-id', readSeen(wsGuide, 'guide-session-1', '.meow-memory-next').has('__welcomeGuide__'))
 const dGuide2 = await guidePreStep(
   { agent: guideAgent, messages: [{ content: [{ type: 'text', text: '再继续' }], source: { kind: 'user' } }], turn: 3, step: 1, signal: new AbortController().signal },
   async () => ({ kind: 'enter', messages: [{ content: [{ type: 'text', text: '再继续' }], source: { kind: 'user' } }] }),
 )
 check('welcome guide not re-injected same session', dGuide2.messages[0].content.length === 1)
 const { ctx: zhSetCtx, handlers: zhSetHandlers } = makeCtx()
-await applyGateOff(zhSetCtx, { enabled: true, projectDir: '.dsh-meow', promptLang: 'zh' })
+await applyGateOff(zhSetCtx, { enabled: true, projectDir: '.meow-memory-next', promptLang: 'zh' })
 const zhAgent = { session: { header: { cwd: wsGuide, id: 'zh-set-session' }, events: [events.userMsg('x')] }, steer: () => {} }
 const zhMsg = { content: [{ type: 'text', text: 'y' }], source: { kind: 'user' } }
 const dZhSet = await zhSetHandlers['agent/pre-step'](
@@ -2314,8 +2321,8 @@ check('fork session (parentSession without origin) still injects', decisionFork.
 // ── #120 整理轮步数硬上限（pre-step 闸门）────────────────────────────────────
 {
   const wsCap = mkdtempSync(join(tmpdir(), 'mm-step-cap-'))
-  const dbCap = getDb(wsCap, '.dsh-meow')
-  const capDebug = join(wsCap, '.dsh-meow', 'dream-debug.log')
+  const dbCap = getDb(wsCap, '.meow-memory-next')
+  const capDebug = join(wsCap, '.meow-memory-next', 'dream-debug.log')
   const capAgent = { session: { id: 's-cap', header: { cwd: wsCap, id: 's-cap' } }, steer: () => {} }
   const capSignal = () => new AbortController().signal
   // 预置活跃 dream 租约：硬熔断时 handleMemoryTurnFailure 计数 + 释放
@@ -2330,7 +2337,7 @@ check('fork session (parentSession without origin) still injects', decisionFork.
 
   // 组预算从 marker 落盘起算：turn/start 重置 → marker 指令消息 → isPluginTurn=true + 计数清零
   handlers['session/event'](capAgent.session, { type: 'turn/start', data: {} })
-  handlers['session/event'](capAgent.session, { type: 'user/message', data: { content: [{ type: 'text', text: '[meow-memory-dream] 整理任务' }] } })
+  handlers['session/event'](capAgent.session, { type: 'user/message', data: { content: [{ type: 'text', text: '[meow-memory-next-dream] 整理任务' }] } })
 
   // 前 30 步全部放行且无提醒注入（最后一步的返回值顺带验证）
   let capThrew = false
@@ -2350,7 +2357,7 @@ check('fork session (parentSession without origin) still injects', decisionFork.
     { agent: capAgent, signal: capSignal() },
     async () => ({ kind: 'enter', messages: [{ content: [{ type: 'text', text: '继续整理' }] }] }),
   )
-  check('#120 第 31 步注入收尾提醒', step31.messages.length === 2 && step31.messages[1].content[0].text.includes('步上限') && step31.messages[1].source.kind === 'plugin:meow-memory', JSON.stringify(step31.messages.map((m) => m.content?.[0]?.text)))
+  check('#120 第 31 步注入收尾提醒', step31.messages.length === 2 && step31.messages[1].content[0].text.includes('步上限') && step31.messages[1].source.kind === 'plugin:meow-memory-next', JSON.stringify(step31.messages.map((m) => m.content?.[0]?.text)))
   check('#120 提醒日志落 dream-debug.log', existsSync(capDebug) && readFileSync(capDebug, 'utf8').includes('step-cap steer'))
 
   // 32–36 步放行（GRACE 窗口），36 之后硬熔断
@@ -2375,12 +2382,12 @@ check('fork session (parentSession without origin) still injects', decisionFork.
   check('#120 熔断闩：后续步继续拒绝', capLatch.startsWith('threw') && capLatch.includes('步数硬上限'), capLatch)
 
   // marker 消息再次落盘 = 组边界 → 预算重置，放行恢复
-  handlers['session/event'](capAgent.session, { type: 'user/message', data: { content: [{ type: 'text', text: '[meow-memory-dream] 下一组' }] } })
+  handlers['session/event'](capAgent.session, { type: 'user/message', data: { content: [{ type: 'text', text: '[meow-memory-next-dream] 下一组' }] } })
   check('#120 marker 重置后放行恢复', (await capOutcome()) === 'ok')
 
   // turn/start 也重置：正常轮零影响（含 kind='user' 引用 marker 文本的安全检查）
   handlers['session/event'](capAgent.session, { type: 'turn/start', data: {} })
-  handlers['session/event'](capAgent.session, { type: 'user/message', data: { content: [{ type: 'text', text: '[meow-memory-dream] 用户引用', }], source: { kind: 'user' } } })
+  handlers['session/event'](capAgent.session, { type: 'user/message', data: { content: [{ type: 'text', text: '[meow-memory-next-dream] 用户引用', }], source: { kind: 'user' } } })
   let capNormalOk = true
   for (let i = 0; i < 40; i++) {
     if ((await capOutcome()) !== 'ok') { capNormalOk = false; break }
@@ -2397,7 +2404,7 @@ check('fork session (parentSession without origin) still injects', decisionFork.
   const db123 = new MemoryDb(memoryDbPath(ws123))
   const mod123 = await import('./lib/index.js')
   const registered123 = []
-  mod123.registerMemoryTools((t) => registered123.push(t), '.dsh-meow')
+  mod123.registerMemoryTools((t) => registered123.push(t), '.meow-memory-next')
   const byName123 = Object.fromEntries(registered123.map((t) => [t.name, t]))
   const sid123 = 'session-abc12345-1111-2222-3333-444444444444'
   const exec123 = () => ({ agent: { session: { header: { id: sid123, cwd: ws123 } } } })
@@ -2460,33 +2467,33 @@ check('fork session (parentSession without origin) still injects', decisionFork.
   db122.insert({ level: 'fact', content: '权限配置说明', project: null, keywords: ['自己建房', '权限'], importance: 1 })
 
   // 复现 1：跨词假 bigram（格子本身×棋子本体→「子本」），期望不命中
-  const c1 = buildHitInjection(db122, ws122, 's122-1', '格子本身要不要改', { hitTopK: 3 }, '.dsh-meow')
+  const c1 = buildHitInjection(db122, ws122, 's122-1', '格子本身要不要改', { hitTopK: 3 }, '.meow-memory-next')
   check('#122 跨词假 bigram 不命中', c1 === null, JSON.stringify(c1))
 
   // 复现 2：纯数字 token（15）不参与命中
-  const c2 = buildHitInjection(db122, ws122, 's122-2', '改成15', { hitTopK: 3 }, '.dsh-meow')
+  const c2 = buildHitInjection(db122, ws122, 's122-2', '改成15', { hitTopK: 3 }, '.meow-memory-next')
   check('#122 纯数字不命中', c2 === null, JSON.stringify(c2))
 
   // 复现 3：领域流程词（拍板/细说）内置表不拦（keyword 双词全命中走 ≥2 通道）→ 配置扩展拦截
-  const c3a = buildHitInjection(db122, ws122, 's122-3', '剩下的详细说明让我拍板', { hitTopK: 3 }, '.dsh-meow')
+  const c3a = buildHitInjection(db122, ws122, 's122-3', '剩下的详细说明让我拍板', { hitTopK: 3 }, '.meow-memory-next')
   check('#122 内置表不拦领域词（≥2 交集放行）', c3a !== null, JSON.stringify(c3a))
-  const c3b = buildHitInjection(db122, ws122, 's122-3b', '剩下的详细说明让我拍板', { hitTopK: 3, hitStopwords: ['拍板', '细说'] }, '.dsh-meow')
+  const c3b = buildHitInjection(db122, ws122, 's122-3b', '剩下的详细说明让我拍板', { hitTopK: 3, hitStopwords: ['拍板', '细说'] }, '.meow-memory-next')
   check('#122 hitStopwords 配置拦下领域流程词', c3b === null, JSON.stringify(c3b))
 
   // 报告人实例 2：自己（功能词）+ 数字碎片（3/2）——无任何有效交集
-  const c4 = buildHitInjection(db122, ws122, 's122-4', '往自己象限平移一点点', { hitTopK: 3 }, '.dsh-meow')
+  const c4 = buildHitInjection(db122, ws122, 's122-4', '往自己象限平移一点点', { hitTopK: 3 }, '.meow-memory-next')
   check('#122 功能词/数字碎片不命中', c4 === null, JSON.stringify(c4))
 
   // 正向回归：真话题多 token 交集仍命中
-  const ok1 = buildHitInjection(db122, ws122, 's122-ok1', '棋子本体旋转怎么调整', { hitTopK: 3 }, '.dsh-meow')
+  const ok1 = buildHitInjection(db122, ws122, 's122-ok1', '棋子本体旋转怎么调整', { hitTopK: 3 }, '.meow-memory-next')
   check('#122 真话题多 token 仍命中', ok1 !== null && ok1.injectedIds.length === 1, JSON.stringify(ok1))
 
   // 正向回归：2 字关键词全词命中（唯一 token = 完整关键词词项）
-  const ok2 = buildHitInjection(db122, ws122, 's122-ok2', '旋转要调整一下', { hitTopK: 3 }, '.dsh-meow')
+  const ok2 = buildHitInjection(db122, ws122, 's122-ok2', '旋转要调整一下', { hitTopK: 3 }, '.meow-memory-next')
   check('#122 2 字关键词全词命中保留', ok2 !== null && ok2.injectedIds.length === 1, JSON.stringify(ok2))
 
   // #103 回归：单字符关键词不被 "A，A3" 命中
-  const c103 = buildHitInjection(db122, ws122, 's122-103', 'A，A3', { hitTopK: 3 }, '.dsh-meow')
+  const c103 = buildHitInjection(db122, ws122, 's122-103', 'A，A3', { hitTopK: 3 }, '.meow-memory-next')
   check('#103 回归：单字符不命中', c103 === null, JSON.stringify(c103))
 
   db122.close()
@@ -2513,8 +2520,8 @@ check('fork session (parentSession without origin) still injects', decisionFork.
 
     // 对照：目录存在但只预置 PROJECT.md → 信任门仍触发（#64 意图保持）
     const ws121b = mkdtempSync(join(tmpdir(), 'mm-freshws-b-'))
-    mkdirSync(join(ws121b, '.dsh-meow'))
-    writeFileSync(join(ws121b, '.dsh-meow', 'PROJECT.md'), '预置内容')
+    mkdirSync(join(ws121b, '.meow-memory-next'))
+    writeFileSync(join(ws121b, '.meow-memory-next', 'PROJECT.md'), '预置内容')
     const agent121b = { session: { header: { cwd: ws121b, id: 's-121b' } }, steer: () => {} }
     const d121b = await preStep(
       { agent: agent121b, messages: [{ content: [{ type: 'text', text: '你好' }], source: { kind: 'user' } }], turn: 1, step: 1, signal: new AbortController().signal },
@@ -2536,7 +2543,7 @@ check('fork session (parentSession without origin) still injects', decisionFork.
   const db124 = new MemoryDb(memoryDbPath(ws124))
   const mod124 = await import('./lib/index.js')
   const registered124 = []
-  mod124.registerMemoryTools((t) => registered124.push(t), '.dsh-meow')
+  mod124.registerMemoryTools((t) => registered124.push(t), '.meow-memory-next')
   const byName124 = Object.fromEntries(registered124.map((t) => [t.name, t]))
   const exec124 = () => ({ agent: { session: { header: { cwd: ws124, id: 's-124' } } } })
 
@@ -2629,7 +2636,7 @@ const steered19b = []
 const agent19b = {
   session: {
     header: { cwd: ws, id: 's19' },
-    events: [...sevenSteps, events.userMsg('[meow-memory-reflect] 反思任务', { kind: 'plugin', plugin: 'meow-memory' })],
+    events: [...sevenSteps, events.userMsg('[meow-memory-next-reflect] 反思任务', { kind: 'plugin', plugin: 'meow-memory-next' })],
   },
   steer: (m) => steered19b.push(m),
 }
@@ -2757,7 +2764,7 @@ check('parseModelSpec blank → undefined', parseModelSpec('') === undefined && 
   check('settings merge: dream sub-fields shallow-merged (patch keys kept)', merged.dream.enabled === true && merged.dream.idleMinutes === 60 && merged.dream.timeZone === 'UTC')
   check('settings merge: untouched groups pass through', JSON.stringify(merged.delegate) === JSON.stringify(patch.delegate))
   check('settings merge: undefined user layer returns patch', mergeConfigLayer(patch, undefined) === patch)
-  // YAML 空段（`meow-memory:` 后无内容）= null：typeof null === 'object' 会漏过类型判断，
+  // YAML 空段（`meow-memory-next:` 后无内容）= null：typeof null === 'object' 会漏过类型判断，
   // Object.entries(null) 抛 TypeError 崩 applyInner——必须直通 patch 层。
   check('settings merge: null user layer (empty YAML section) returns patch', mergeConfigLayer(patch, null) === patch)
   check('settings validate: valid layer passes', (validateConfigUserLayer({ enabled: false, promptLang: 'en', dream: { idleMinutes: 60, suppressWindows: [{ start: '09:00', end: '12:00' }] }, delegate: { model: 'prov/m' } }), true))
@@ -2772,7 +2779,7 @@ check('parseModelSpec blank → undefined', parseModelSpec('') === undefined && 
   // 出厂默认的单一来源（defaults.ts）：host 的 config 兜底与 client 设置页「恢复默认」共用。
   // 2026-09-10 猫猫拍板：恢复默认 = 回到插件出厂默认，不再是 patch 装配基线。
   check('factory default: delegate.model 出厂默认=空串（=主模型）', factoryDefaultOf({ key: 'model', sub: 'delegate' }) === '')
-  check('factory default: top-level scalars', factoryDefaultOf({ key: 'hitTopK' }) === 2 && factoryDefaultOf({ key: 'enabled' }) === true && factoryDefaultOf({ key: 'projectDir' }) === '.dsh-meow')
+  check('factory default: top-level scalars', factoryDefaultOf({ key: 'hitTopK' }) === 2 && factoryDefaultOf({ key: 'enabled' }) === true && factoryDefaultOf({ key: 'projectDir' }) === '.meow-memory-next')
   check('factory default: dream sub-keys', factoryDefaultOf({ key: 'idleMinutes', sub: 'dream' }) === 180 && factoryDefaultOf({ key: 'rulesReviewDays', sub: 'dream' }) === CONFIG_DEFAULTS.dream.rulesReviewDays)
   check('factory default: array value equals CONFIG_DEFAULTS', JSON.stringify(factoryDefaultOf({ key: 'suppressWindows', sub: 'dream' })) === JSON.stringify(CONFIG_DEFAULTS.dream.suppressWindows))
   check('factory default: promptLang 缺席=未设置语义', factoryDefaultOf({ key: 'promptLang' }) === undefined)
@@ -2783,7 +2790,7 @@ check('parseModelSpec blank → undefined', parseModelSpec('') === undefined && 
 {
   const calls = []
   const d = makeCtx({ start: (name, req) => { calls.push({ name, req }); return { id: 'c', result: Promise.resolve({ stopReason: 'completed', output: [] }), dispose: async () => {} } } })
-  await applyGateOff(d.ctx, { enabled: true, projectDir: '.dsh-meow', promptLang: 'zh', delegate: { model: 'prov/main' } })
+  await applyGateOff(d.ctx, { enabled: true, projectDir: '.meow-memory-next', promptLang: 'zh', delegate: { model: 'prov/main' } })
   const dSteered = []
   d.handlers['agent/turn-stopping']({ agent: { session: { header: { cwd: ws, id: 's-steer-always' }, events: sevenSteps }, steer: (m) => dSteered.push(m) } }, { turn: 1, signal: new AbortController().signal })
   check('reflect: always steered even with model configured', dSteered.length === 1 && dSteered[0].content.some((b) => b.type === 'text' && b.text.includes('记忆反思')))
@@ -2793,30 +2800,30 @@ check('parseModelSpec blank → undefined', parseModelSpec('') === undefined && 
 // 换模型（v0.24）：agent/request waterfall 在反思/梦境轮覆盖 provider/model，其余请求放行
 {
   const d = makeCtx()
-  await applyGateOff(d.ctx, { enabled: true, projectDir: '.dsh-meow', promptLang: 'zh', delegate: { model: 'prov/main' } })
+  await applyGateOff(d.ctx, { enabled: true, projectDir: '.meow-memory-next', promptLang: 'zh', delegate: { model: 'prov/main' } })
   const reqHandler = d.handlers['agent/request']
   check('model override: agent/request waterfall registered when model set', typeof reqHandler === 'function')
   const seed = async () => ({ provider: 'base', model: 'base-model' })
-  // 反思轮（turn 内带 [meow-memory-reflect] 指令消息）→ 覆盖
-  const reflectEvents = [events.turnStart(), { type: 'user/message', data: { content: [{ type: 'text', text: '[meow-memory-reflect] 反思任务' }] } }]
+  // 反思轮（turn 内带 [meow-memory-next-reflect] 指令消息）→ 覆盖
+  const reflectEvents = [events.turnStart(), { type: 'user/message', data: { content: [{ type: 'text', text: '[meow-memory-next-reflect] 反思任务' }] } }]
   const out1 = await reqHandler({ agent: { session: { header: { cwd: ws, id: 's-ovr-1' }, events: reflectEvents } }, turn: 1, step: 1, signal: new AbortController().signal }, seed)
   check('model override: reflect turn swaps provider+model', out1.provider === 'prov' && out1.model === 'main', JSON.stringify(out1))
   // 梦境轮 → 覆盖
-  const dreamEvents = [events.turnStart(), { type: 'user/message', data: { content: [{ type: 'text', text: '[meow-memory-dream] 梦境整理' }] } }]
+  const dreamEvents = [events.turnStart(), { type: 'user/message', data: { content: [{ type: 'text', text: '[meow-memory-next-dream] 梦境整理' }] } }]
   const out2 = await reqHandler({ agent: { session: { header: { cwd: ws, id: 's-ovr-2' }, events: dreamEvents } }, turn: 2, step: 1, signal: new AbortController().signal }, seed)
   check('model override: dream turn swaps model', out2.provider === 'prov' && out2.model === 'main')
   // 普通对话轮 → 原样放行（自动换回主模型的形态）
   const out3 = await reqHandler({ agent: { session: { header: { cwd: ws, id: 's-ovr-3' }, events: [events.turnStart(), events.userMsg('你好')] } }, turn: 3, step: 1, signal: new AbortController().signal }, seed)
   check('model override: normal turn untouched', out3.provider === 'base' && out3.model === 'base-model')
   // 用户消息引用标记文本 → 不误伤（source.kind='user' 绝不判 marker）
-  const out4 = await reqHandler({ agent: { session: { header: { cwd: ws, id: 's-ovr-4' }, events: [events.turnStart(), events.userMsg('帮我看看 [meow-memory-dream] 这个标记是什么')] } }, turn: 4, step: 1, signal: new AbortController().signal }, seed)
+  const out4 = await reqHandler({ agent: { session: { header: { cwd: ws, id: 's-ovr-4' }, events: [events.turnStart(), events.userMsg('帮我看看 [meow-memory-next-dream] 这个标记是什么')] } }, turn: 4, step: 1, signal: new AbortController().signal }, seed)
   check('model override: user-quoted marker not overridden', out4.provider === 'base' && out4.model === 'base-model')
   // 子代理请求 → 不覆盖
   const out5 = await reqHandler({ agent: { session: { header: { cwd: ws, id: 's-ovr-5', origin: 'subagent' }, events: reflectEvents } }, turn: 5, step: 1, signal: new AbortController().signal }, seed)
   check('model override: subagent request untouched', out5.provider === 'base' && out5.model === 'base-model')
   // 未配置模型 → 完全不注册 waterfall（零开销路径）
   const d2 = makeCtx()
-  await applyGateOff(d2.ctx, { enabled: true, projectDir: '.dsh-meow', promptLang: 'zh' })
+  await applyGateOff(d2.ctx, { enabled: true, projectDir: '.meow-memory-next', promptLang: 'zh' })
   check('model override: no model → no waterfall registered', d2.handlers['agent/request'] === undefined)
 
   // ── #98：覆盖时 reasoningEffort 一并处理（目标模型不声明思考档位时带着会直接被拒）──
@@ -2824,25 +2831,25 @@ check('parseModelSpec blank → undefined', parseModelSpec('') === undefined && 
   const seedHigh = async () => ({ provider: 'base', model: 'base-model', reasoningEffort: 'high' })
   // 默认（未配置 effort）→ 剥离
   const d98a = makeCtx()
-  await applyGateOff(d98a.ctx, { enabled: true, projectDir: '.dsh-meow', promptLang: 'zh', delegate: { model: 'prov/main' } })
+  await applyGateOff(d98a.ctx, { enabled: true, projectDir: '.meow-memory-next', promptLang: 'zh', delegate: { model: 'prov/main' } })
   const out98a = await d98a.handlers['agent/request']({ agent: { session: { header: { cwd: ws, id: 's-98a' }, events: reflectEvents98 } }, turn: 1, step: 1, signal: new AbortController().signal }, seedHigh)
   check('#98 default strips main effort on override', out98a.provider === 'prov' && out98a.model === 'main' && out98a.reasoningEffort === undefined, JSON.stringify(out98a))
   // 'inherit' → 透传主会话档位（旧行为）
   const d98b = makeCtx()
-  await applyGateOff(d98b.ctx, { enabled: true, projectDir: '.dsh-meow', promptLang: 'zh', delegate: { model: 'prov/main', effort: 'inherit' } })
+  await applyGateOff(d98b.ctx, { enabled: true, projectDir: '.meow-memory-next', promptLang: 'zh', delegate: { model: 'prov/main', effort: 'inherit' } })
   const out98b = await d98b.handlers['agent/request']({ agent: { session: { header: { cwd: ws, id: 's-98b' }, events: reflectEvents98 } }, turn: 1, step: 1, signal: new AbortController().signal }, seedHigh)
   check("#98 effort='inherit' passes main effort through", out98b.reasoningEffort === 'high', JSON.stringify(out98b))
   // 显式值 → 原样下发
   const d98c = makeCtx()
-  await applyGateOff(d98c.ctx, { enabled: true, projectDir: '.dsh-meow', promptLang: 'zh', delegate: { model: 'prov/main', effort: 'low' } })
+  await applyGateOff(d98c.ctx, { enabled: true, projectDir: '.meow-memory-next', promptLang: 'zh', delegate: { model: 'prov/main', effort: 'low' } })
   const out98c = await d98c.handlers['agent/request']({ agent: { session: { header: { cwd: ws, id: 's-98c' }, events: reflectEvents98 } }, turn: 1, step: 1, signal: new AbortController().signal }, seedHigh)
   check("#98 explicit effort value is sent verbatim", out98c.reasoningEffort === 'low', JSON.stringify(out98c))
   // 剥离后还原：主模型的档位要跟着主模型一起回来
   const d98d = makeCtx()
-  await apply(d98d.ctx, { enabled: true, projectDir: '.dsh-meow', promptLang: 'zh', delegate: { model: 'prov/main' } })
+  await apply(d98d.ctx, { enabled: true, projectDir: '.meow-memory-next', promptLang: 'zh', delegate: { model: 'prov/main' } })
   const req98 = d98d.handlers['agent/request']
   const sig98 = new AbortController().signal
-  const log98 = [events.turnStart(), { type: 'user/message', data: { content: [{ type: 'text', text: '[meow-memory-dream] 整理' }] } }]
+  const log98 = [events.turnStart(), { type: 'user/message', data: { content: [{ type: 'text', text: '[meow-memory-next-dream] 整理' }] } }]
   await req98({ agent: { session: { header: { cwd: ws, id: 's-98d' }, events: log98 } }, turn: 1, step: 1, signal: sig98 }, seedHigh)
   log98.push(events.turnStart())
   const out98d = await req98({ agent: { session: { header: { cwd: ws, id: 's-98d' }, events: log98 } }, turn: 2, step: 1, signal: sig98 }, async () => ({ provider: 'prov', model: 'main', reasoningEffort: 'high' }))
@@ -2852,13 +2859,13 @@ check('parseModelSpec blank → undefined', parseModelSpec('') === undefined && 
 // ── #110：0.2.2+ select 路径（宿主有 agent.model.select → pre-step select、waterfall 只透传）──
 {
   const d = makeCtx()
-  await applyGateOff(d.ctx, { enabled: true, projectDir: '.dsh-meow', promptLang: 'zh', delegate: { model: 'prov/main' } })
+  await applyGateOff(d.ctx, { enabled: true, projectDir: '.meow-memory-next', promptLang: 'zh', delegate: { model: 'prov/main' } })
   const sel = d.handlers['agent/pre-step']
   check('#110 pre-step listener registered with delegate.model', typeof sel === 'function')
   const selections = []
   const mkAgent = (sid, evs) => ({ model: { select: (s) => selections.push({ ...s }) }, session: { header: { cwd: ws, id: sid }, events: evs } })
   const cur = { provider: 'base', model: 'default-model', reasoningEffort: 'high' }
-  const reflectEvents = [events.turnStart(), { type: 'user/message', data: { content: [{ type: 'text', text: '[meow-memory-reflect] 反思任务' }] } }]
+  const reflectEvents = [events.turnStart(), { type: 'user/message', data: { content: [{ type: 'text', text: '[meow-memory-next-reflect] 反思任务' }] } }]
   const step = async (sid, evs, selection, turn) => sel({ agent: mkAgent(sid, evs), modelSelection: selection, turn, step: 1, signal: new AbortController().signal }, async () => ({}))
   await step('s-110a', reflectEvents, cur, 1)
   check('#110 select path overrides on memory task turn', selections.length === 1 && selections[0].provider === 'prov' && selections[0].model === 'main' && selections[0].reasoningEffort === undefined, JSON.stringify(selections))
@@ -2871,7 +2878,7 @@ check('parseModelSpec blank → undefined', parseModelSpec('') === undefined && 
   // effort 三态经 select
   const mk = async (effort) => {
     const dd = makeCtx()
-    await applyGateOff(dd.ctx, { enabled: true, projectDir: '.dsh-meow', promptLang: 'zh', delegate: { model: 'prov/main', ...(effort === undefined ? {} : { effort }) } })
+    await applyGateOff(dd.ctx, { enabled: true, projectDir: '.meow-memory-next', promptLang: 'zh', delegate: { model: 'prov/main', ...(effort === undefined ? {} : { effort }) } })
     return dd.handlers['agent/pre-step']
   }
   const curE = { provider: 'base', model: 'default-model', reasoningEffort: 'high' }
@@ -2889,15 +2896,15 @@ check('parseModelSpec blank → undefined', parseModelSpec('') === undefined && 
 // ── #110 复测后续：turn 入口 select（首步即 delegate）+ 收尾恢复 select + CONTEXT_WINDOW 免计 ──
 {
   const d = makeCtx()
-  await applyGateOff(d.ctx, { enabled: true, projectDir: '.dsh-meow', promptLang: 'zh', delegate: { model: 'prov/main' } })
+  await applyGateOff(d.ctx, { enabled: true, projectDir: '.meow-memory-next', promptLang: 'zh', delegate: { model: 'prov/main' } })
   const { setMemoryTurnEnqueuedHookForTest } = await import('./lib/index.js')
   const selections = []
   const mkAgent = (sid, evs) => ({ followup: () => {}, steer: () => {}, model: { select: (s) => selections.push({ ...s }), current: () => ({ ...selections.at(-1) ?? { provider: 'base', model: 'default-model', reasoningEffort: 'high' } }) }, session: { header: { id: sid } }, events: evs })
-  const reflectEvents = [events.turnStart(), { type: 'user/message', data: { content: [{ type: 'text', text: '[meow-memory-dream] 整理' }] } }]
+  const reflectEvents = [events.turnStart(), { type: 'user/message', data: { content: [{ type: 'text', text: '[meow-memory-next-dream] 整理' }] } }]
   const { sendMemoryTurn } = await import('./lib/index.js')
   // turn 入口：sendMemoryTurn 入队即 select——首步 current() 已是 delegate
   const agent = mkAgent('s-110t', reflectEvents)
-  const ok = sendMemoryTurn(agent, { content: [{ type: 'text', text: '[meow-memory-dream] 整理' }], source: { kind: 'plugin:meow-memory' } }, ws, '.dsh-meow', 'tag')
+  const ok = sendMemoryTurn(agent, { content: [{ type: 'text', text: '[meow-memory-next-dream] 整理' }], source: { kind: 'plugin:meow-memory-next' } }, ws, '.meow-memory-next', 'tag')
   check('#110 turn-entry select fires on enqueue (first-step delegation)', ok === true && selections.length === 1 && selections[0].provider === 'prov' && selections[0].model === 'main')
   check('#110 turn-entry records main from current() before override', (() => { const restored = selections.at(-1); return restored !== undefined })())
   // 收尾恢复：turn-stopping 时 current=delegate → select 回主模型
@@ -2908,17 +2915,17 @@ check('parseModelSpec blank → undefined', parseModelSpec('') === undefined && 
   // 用户轮内改选：current ≠ delegate 路由 → 不还原（走生产钩子，不替换）
   const selections2 = []
   const agent2 = { followup: () => {}, steer: () => {}, model: { select: (s) => selections2.push(s), current: () => ({ provider: 'user-picked', model: 'other' }) }, session: { header: { cwd: ws, id: 's-110t2' }, events: reflectEvents } }
-  sendMemoryTurn(agent2, { content: [{ type: 'text', text: '[meow-memory-dream] 整理' }], source: { kind: 'plugin:meow-memory' } }, ws, '.dsh-meow', 'tag2')
+  sendMemoryTurn(agent2, { content: [{ type: 'text', text: '[meow-memory-next-dream] 整理' }], source: { kind: 'plugin:meow-memory-next' } }, ws, '.meow-memory-next', 'tag2')
   stopper({ agent: agent2, turn: 1 })
   check('#110 user-mid-turn model switch is not restored over', selections2.length === 1 && selections2.at(-1).provider === 'prov' && selections2.at(-1).model === 'main', JSON.stringify(selections2))
   // CONTEXT_WINDOW 免计：turn/end error 带 ContextWindowExceeded → 释放租约不烧预算
   const wsCw = mkdtempSync(join(tmpdir(), 'mm-cw-'))
-  const dCw = getDb(wsCw, '.dsh-meow')
+  const dCw = getDb(wsCw, '.meow-memory-next')
   const widCw = 'win-cw'
   dCw.touchWindow(widCw, wsCw, Date.now() - 4 * 3600_000)
   dCw.claimDream(widCw, 'o-cw', 1000, LEASE)
   const dCwCtx = makeCtx()
-  await applyGateOff(dCwCtx.ctx, { enabled: true, projectDir: '.dsh-meow' })
+  await applyGateOff(dCwCtx.ctx, { enabled: true, projectDir: '.meow-memory-next' })
   await dCwCtx.handlers['session/event']({ id: widCw, header: { cwd: wsCw } }, { type: 'turn/start', time: Date.now() })
   await dCwCtx.handlers['session/event']({ id: widCw, header: { cwd: wsCw } }, { type: 'turn/end', time: Date.now(), data: { reason: { kind: 'error', error: { code: 'INVALID_REQUEST', message: '400: litellm.ContextWindowExceededError: prompt tokens exceed' } } } })
   // 新语义：handler 已计入 1 次（旧语义释放不计数=0，#118 改为止损计数），探测调用返回 2
@@ -2933,10 +2940,10 @@ check('parseModelSpec blank → undefined', parseModelSpec('') === undefined && 
 {
   const sig = new AbortController().signal
   const header = (provider, model) => ({ type: 'request/header', data: { header: { config: { provider, model } } } })
-  const reflectTurn = () => [events.turnStart(), { type: 'user/message', data: { content: [{ type: 'text', text: '[meow-memory-reflect] 反思任务' }] } }]
+  const reflectTurn = () => [events.turnStart(), { type: 'user/message', data: { content: [{ type: 'text', text: '[meow-memory-next-reflect] 反思任务' }] } }]
   const setup = async () => {
     const d = makeCtx()
-    await apply(d.ctx, { enabled: true, projectDir: '.dsh-meow', promptLang: 'zh', delegate: { model: 'prov/main' } })
+    await apply(d.ctx, { enabled: true, projectDir: '.meow-memory-next', promptLang: 'zh', delegate: { model: 'prov/main' } })
     return d.handlers['agent/request']
   }
   const call = (reqHandler, log, sid, turn, seed) => reqHandler({ agent: { session: { header: { cwd: ws, id: sid }, events: log } }, turn, step: 1, signal: sig }, async () => seed)
@@ -2988,43 +2995,43 @@ check('parseModelSpec blank → undefined', parseModelSpec('') === undefined && 
 // isMemoryTaskTurn 单元：跨 turn 边界（marker 只认当前 turn，上一轮的 marker 不残留）
 {
   const { isMemoryTaskTurn } = await import('./lib/index.js')
-  const prevTurnReflect = [events.turnStart(), { type: 'user/message', data: { content: [{ type: 'text', text: '[meow-memory-reflect] 上一轮反思' }] } }, { type: 'turn/end', data: {} }, events.turnStart(), events.userMsg('新一轮正常对话')]
+  const prevTurnReflect = [events.turnStart(), { type: 'user/message', data: { content: [{ type: 'text', text: '[meow-memory-next-reflect] 上一轮反思' }] } }, { type: 'turn/end', data: {} }, events.turnStart(), events.userMsg('新一轮正常对话')]
   check('isMemoryTaskTurn: marker from previous turn does not leak', isMemoryTaskTurn(prevTurnReflect) === false)
-  check('isMemoryTaskTurn: no turn/start → false', isMemoryTaskTurn([{ type: 'user/message', data: { content: [{ type: 'text', text: '[meow-memory-dream] x' }] } }]) === false)
+  check('isMemoryTaskTurn: no turn/start → false', isMemoryTaskTurn([{ type: 'user/message', data: { content: [{ type: 'text', text: '[meow-memory-next-dream] x' }] } }]) === false)
 }
 
 // ═══════════════════════ /dream 用户命令（dsh 命令平面） ═══════════════════════
 
 // 定义形状 + handler 全路径。语义=手动触发：直接 startWindowDream，不吃峰时抑制/空闲检查。
 {
-  const def = dreamCommandDefinition({ logger: { info: () => {}, warn: () => {}, error: () => {} } }, '.dsh-meow')
+  const def = dreamCommandDefinition({ logger: { info: () => {}, warn: () => {}, error: () => {} } }, '.meow-memory-next')
   check('/dream command shape', def.name === 'dream' && typeof def.description === 'string' && def.description.length > 0)
 
   // 成功路径：本窗口有记忆 → steer 发出第 1 组 + 租约建立 + success 文案
   const wsCmd = mkdtempSync(join(tmpdir(), 'mm-cmd-'))
-  const dbCmd = getDb(wsCmd, '.dsh-meow')
+  const dbCmd = getDb(wsCmd, '.meow-memory-next')
   dbCmd.insert({ level: 'fact', content: '/dream 命令测试条目 特异词zz', project: 'dsh', source_session: 's-cmd' })
   const steeredC = []
   const agentC = { session: { header: { cwd: wsCmd, id: 's-cmd' } }, steer: (m) => steeredC.push(m) }
   const r1 = await def.handler({ agent: agentC })
   check('/dream starts window dream', r1.kind === 'success' && r1.text.includes('已触发'), JSON.stringify(r1))
-  check('/dream steers round 1 with marker', steeredC.length === 1 && JSON.stringify(steeredC[0]).includes('[meow-memory-dream]'))
+  check('/dream steers round 1 with marker', steeredC.length === 1 && JSON.stringify(steeredC[0]).includes('[meow-memory-next-dream]'))
   check('/dream claims lease', dbCmd.getDreamLease('s-cmd') !== null)
   // 占用中：第二次调用 → error 且不重复 steer
   const r2 = await def.handler({ agent: agentC })
   check('/dream busy → error', r2.kind === 'error' && r2.text.includes('进行中'), JSON.stringify(r2))
   check('/dream busy no extra steer', steeredC.length === 1)
-  abortDream(agentC, '.dsh-meow')
+  abortDream(agentC, '.meow-memory-next')
 
   // 空窗口：topic 轮恒触发（回顾建新）→ 也成功启动（与 memory_dream 工具行为一致）
   const wsEmpty = mkdtempSync(join(tmpdir(), 'mm-cmd-empty-'))
-  const dbEmpty = getDb(wsEmpty, '.dsh-meow')
+  const dbEmpty = getDb(wsEmpty, '.meow-memory-next')
   dbEmpty.touchWindow('s-empty', wsEmpty, Date.now())
   const steeredE = []
   const agentE2 = { session: { header: { cwd: wsEmpty, id: 's-empty' } }, steer: (m) => steeredE.push(m) }
   const rNone = await def.handler({ agent: agentE2 })
   check('/dream empty window still starts (topic round)', rNone.kind === 'success' && steeredE.length === 1, JSON.stringify(rNone))
-  abortDream(agentE2, '.dsh-meow')
+  abortDream(agentE2, '.meow-memory-next')
 
   // 守卫：子代理会话拒绝
   const rSub = await def.handler({ agent: { session: { header: { cwd: wsCmd, id: 's-sub', origin: 'subagent', parentSession: 's-cmd' } } } })
@@ -3039,8 +3046,8 @@ check('parseModelSpec blank → undefined', parseModelSpec('') === undefined && 
   const rNoAgent = await def.handler({})
   check('/dream requires agent', rNoAgent.kind === 'error', JSON.stringify(rNoAgent))
 
-  getDb(wsCmd, '.dsh-meow').close() // 显式关库：Windows 下 WAL 句柄未释放会挡住 rmSync（EBUSY）
-  getDb(wsEmpty, '.dsh-meow').close()
+  getDb(wsCmd, '.meow-memory-next').close() // 显式关库：Windows 下 WAL 句柄未释放会挡住 rmSync（EBUSY）
+  getDb(wsEmpty, '.meow-memory-next').close()
   rmSync(wsCmd, { recursive: true, force: true })
   rmSync(wsEmpty, { recursive: true, force: true })
 }
@@ -3093,16 +3100,16 @@ function makeSettingsCtx(userLayer) {
 
 // ① user 层 enabled:false 必须真的关掉（旧代码忽略它 → 照常注册 7 个工具）
 const sc1 = makeSettingsCtx({ enabled: false })
-await applyGateOff(sc1.ctx, { enabled: true, projectDir: '.dsh-meow' })
+await applyGateOff(sc1.ctx, { enabled: true, projectDir: '.meow-memory-next' })
 check('issue#21 user 层 enabled:false 生效（不注册工具）', sc1.tools.length === 0, `got ${sc1.tools.length}`)
 // ② user 层 promptLang 必须真的写进 prompt-loader
 const sc2 = makeSettingsCtx({ promptLang: 'en' })
-await applyGateOff(sc2.ctx, { enabled: true, projectDir: '.dsh-meow' })
+await applyGateOff(sc2.ctx, { enabled: true, projectDir: '.meow-memory-next' })
 check('issue#21 user 层 promptLang 生效', getPromptLang() === 'en', `got ${getPromptLang()}`)
 setPromptLang('zh')
 // ③ 未被 user 层覆盖的字段仍按 patch 层跑（user 层是字段级覆盖、不是整层替换）
 const sc3 = makeSettingsCtx({ promptLang: 'zh' })
-await applyGateOff(sc3.ctx, { enabled: true, projectDir: '.dsh-meow', hitTopK: 9 })
+await applyGateOff(sc3.ctx, { enabled: true, projectDir: '.meow-memory-next', hitTopK: 9 })
 check('issue#21 未被 user 层覆盖的字段仍走 patch（工具照常注册）', sc3.tools.length === 8, `got ${sc3.tools.length}`)
 
 // ── 0.1.7 宿主盲区补丁：describe 值冻结修正 + homeDirPresets 注入 + write 热切换 ──
@@ -3117,9 +3124,9 @@ check('issue#21 未被 user 层覆盖的字段仍走 patch（工具照常注册�
     describe() { return this.rows }
   }
   const rows017 = [{
-    ns: 'meow-memory', revision: 3, schema: {}, applies: 'live',
-    value: { enabled: true, projectDir: '.dsh-meow', homeDir: 'stale-frozen-at-boot' },
-    base: { enabled: true, projectDir: '.dsh-meow', homeDir: '' },
+    ns: 'meow-memory-next', revision: 3, schema: {}, applies: 'live',
+    value: { enabled: true, projectDir: '.meow-memory-next', homeDir: 'stale-frozen-at-boot' },
+    base: { enabled: true, projectDir: '.meow-memory-next', homeDir: '' },
     user: { homeDir: 'default' },
   }, { ns: 'other-ns', revision: 1, value: { x: 1 }, base: {}, user: {} }]
   const svc017 = new FakeSettings017(rows017)
@@ -3133,19 +3140,19 @@ check('issue#21 未被 user 层覆盖的字段仍走 patch（工具照常注册�
     // 裸 mock 不吞会炸测试进程——补齐同款语义。
     inject: (_deps, cb) => { queueMicrotask(() => { try { cb({ settings: svc017, effect: ctx017.effect }) } catch { /* cordis 静默吞 */ } }) },
   }
-  await applyGateOff(ctx017, { enabled: true, projectDir: '.dsh-meow' })
+  await applyGateOff(ctx017, { enabled: true, projectDir: '.meow-memory-next' })
   const proto017 = Object.getPrototypeOf(svc017)
   check('0.1.7 describe/write 壳已装配', proto017.__meowValueRefresh === true && proto017.__meowWriteHook === true,
     JSON.stringify({ v: proto017.__meowValueRefresh, w: proto017.__meowWriteHook }))
-  const meowRow = svc017.describe().find((r) => r.ns === 'meow-memory')
+  const meowRow = svc017.describe().find((r) => r.ns === 'meow-memory-next')
   check('0.1.7 describe value 现场重算=base⊕user（不再冻结）',
-    meowRow.value.homeDir === 'default' && meowRow.value.projectDir === '.dsh-meow', JSON.stringify(meowRow.value))
+    meowRow.value.homeDir === 'default' && meowRow.value.projectDir === '.meow-memory-next', JSON.stringify(meowRow.value))
   check('0.1.7 homeDirPresets 注入 base、不进 value（value 过 schema decode）',
     typeof meowRow.base.homeDirPresets === 'object' && meowRow.value.homeDirPresets === undefined,
     JSON.stringify({ b: typeof meowRow.base.homeDirPresets, v: meowRow.value.homeDirPresets }))
   check('0.1.7 非我方命名空间原样透传', svc017.describe()[1].base.homeDirPresets === undefined, '')
-  await svc017.write('meow-memory', () => ({}))
-  check('0.1.7 write 成功侧热切换链路不炸（default→当前目录 no-op）', svc017.wrote === 'meow-memory', '')
+  await svc017.write('meow-memory-next', () => ({}))
+  check('0.1.7 write 成功侧热切换链路不炸（default→当前目录 no-op）', svc017.wrote === 'meow-memory-next', '')
   // 0.1.6 形状（installSection 在）绝不装壳——原生链路全在，包装反而多此一举
   const svcLegacy = { installSection: (_o, _n, _s, _e, hooks) => { hooks.setSource(() => ({})); return () => {} } }
   const ctxLegacy = {
@@ -3156,7 +3163,7 @@ check('issue#21 未被 user 层覆盖的字段仍走 patch（工具照常注册�
     get: (n) => (n === 'settings' ? svcLegacy : undefined),
     inject: (_deps, cb) => { queueMicrotask(() => cb({ settings: svcLegacy, effect: ctxLegacy.effect })) },
   }
-  await applyGateOff(ctxLegacy, { enabled: true, projectDir: '.dsh-meow' })
+  await applyGateOff(ctxLegacy, { enabled: true, projectDir: '.meow-memory-next' })
   check('0.1.6 原生链路不装壳（Object.prototype 不被污染）',
     Object.getPrototypeOf(svcLegacy).__meowValueRefresh === undefined && Object.getPrototypeOf(svcLegacy).__meowWriteHook === undefined, '')
 }
@@ -3184,13 +3191,13 @@ rmSync(wsNoDb, { recursive: true, force: true })
   const tmp = mkdtempSync(join(tmpdir(), 'meow-i27-'))
   const wsLive = join(tmp, 'ws-live')
   const wsDead = join(tmp, 'ws-dead')
-  mkdirSync(join(wsLive, '.dsh-meow'), { recursive: true })
+  mkdirSync(join(wsLive, '.meow-memory-next'), { recursive: true })
   // 存活工作区先建库（模拟真实使用过的状态）
-  getDb(wsLive, '.dsh-meow').close()
+  getDb(wsLive, '.meow-memory-next').close()
   const indexFile = join(tmp, 'window-index.json')
   writeFileSync(indexFile, JSON.stringify({ 's-live': wsLive, 's-dead': wsDead }))
-  loadWindowIndex('.dsh-meow', indexFile)
-  check('issue#27 存活工作区的索引恢复不受影响', existsSync(join(wsLive, '.dsh-meow', 'memory.db')))
+  loadWindowIndex('.meow-memory-next', indexFile)
+  check('issue#27 存活工作区的索引恢复不受影响', existsSync(join(wsLive, '.meow-memory-next', 'memory.db')))
   check('issue#27 已删除的工作区目录不被复活', !existsSync(wsDead))
   check('issue#27 存活工作区目录不被误删', existsSync(wsLive))
   closeAllDbs()
@@ -3246,16 +3253,16 @@ rmSync(wsNoDb, { recursive: true, force: true })
   const savedReal = activeHomeDir()
   const tmp = mkdtempSync(join(tmpdir(), 'meow-homedir-'))
   // 本块整段断言「无 env 时的回落语义」——文件顶部的信任门隔离 env
-  //（MEOW_MEMORY_HOME，#64）块内缺席，块末装回。
-  const savedMmEnvHomeHd = process.env.MEOW_MEMORY_HOME
-  delete process.env.MEOW_MEMORY_HOME
+  //（MEOW_MEMORY_NEXT_HOME，#64）块内缺席，块末装回。
+  const savedMmEnvHomeHd = process.env.MEOW_MEMORY_NEXT_HOME
+  delete process.env.MEOW_MEMORY_NEXT_HOME
 
   // resolveHomeDir：预设/缺省/非法输入
   check('resolveHomeDir: default 标记=平台默认目录', resolveHomeDir('default') === DEFAULT_HOME_DIR)
   check('resolveHomeDir: 空/undefined 回落默认', resolveHomeDir('') === DEFAULT_HOME_DIR && resolveHomeDir(undefined) === DEFAULT_HOME_DIR)
   const savedEnv = process.env.DSH_HOME
   process.env.DSH_HOME = join(tmp, 'dshhome')
-  check('resolveHomeDir: dsh-storage 预设=DSH_HOME/storages/meow-memory', resolveHomeDir('dsh-storage') === join(tmp, 'dshhome', 'storages', 'meow-memory'))
+  check('resolveHomeDir: dsh-storage 预设=DSH_HOME/storages/meow-memory-next', resolveHomeDir('dsh-storage') === join(tmp, 'dshhome', 'storages', 'meow-memory-next'))
   // 直接赋 undefined 会存成字符串 "undefined"（#70 起 dshHomeDir 会把它当真值读走）
   if (savedEnv === undefined) delete process.env.DSH_HOME
   else process.env.DSH_HOME = savedEnv
@@ -3264,11 +3271,11 @@ rmSync(wsNoDb, { recursive: true, force: true })
   check('resolveHomeDir: 用户主目录本身非法回落默认', resolveHomeDir(homedir()) === DEFAULT_HOME_DIR)
   const customAbs = join(tmp, 'custom-home')
   check('resolveHomeDir: 合法绝对路径原样通过', resolveHomeDir(customAbs) === resolve(customAbs))
-  const savedEnvHome = process.env.MEOW_MEMORY_HOME
-  process.env.MEOW_MEMORY_HOME = join(tmp, 'env-home')
+  const savedEnvHome = process.env.MEOW_MEMORY_NEXT_HOME
+  process.env.MEOW_MEMORY_NEXT_HOME = join(tmp, 'env-home')
   check('resolveHomeDir: env 兜底生效（配置无值时）', resolveHomeDir(undefined) === join(tmp, 'env-home') && resolveHomeDir('') === join(tmp, 'env-home'))
-  if (savedEnvHome === undefined) delete process.env.MEOW_MEMORY_HOME
-  else process.env.MEOW_MEMORY_HOME = savedEnvHome // 直接赋 undefined 会存成字符串 "undefined"
+  if (savedEnvHome === undefined) delete process.env.MEOW_MEMORY_NEXT_HOME
+  else process.env.MEOW_MEMORY_NEXT_HOME = savedEnvHome // 直接赋 undefined 会存成字符串 "undefined"
   check('resolveHomeDir: env 还原后回落默认', resolveHomeDir(undefined) === DEFAULT_HOME_DIR)
 
   // switchHomeDir：same / 目标非空直接启用 / 同盘 rename 迁移
@@ -3318,8 +3325,8 @@ rmSync(wsNoDb, { recursive: true, force: true })
   check('switch: 目标是文件→失败留原地', !sw.changed && sw.mode === 'failed' && sw.error !== undefined && activeHomeDir() === copyTo)
 
   setActiveHomeDir(savedReal)
-  if (savedMmEnvHomeHd === undefined) delete process.env.MEOW_MEMORY_HOME
-  else process.env.MEOW_MEMORY_HOME = savedMmEnvHomeHd // 信任门隔离值装回（#64）
+  if (savedMmEnvHomeHd === undefined) delete process.env.MEOW_MEMORY_NEXT_HOME
+  else process.env.MEOW_MEMORY_NEXT_HOME = savedMmEnvHomeHd // 信任门隔离值装回（#64）
   rmSync(tmp, { recursive: true, force: true })
 }
 
@@ -3403,8 +3410,8 @@ rmSync(wsNoDb, { recursive: true, force: true })
 }
 
 // 信任门隔离收尾（#64）：env 装回、临时 home 清掉。
-if (savedTestEnvHome === undefined) delete process.env.MEOW_MEMORY_HOME
-else process.env.MEOW_MEMORY_HOME = savedTestEnvHome
+if (savedTestEnvHome === undefined) delete process.env.MEOW_MEMORY_NEXT_HOME
+else process.env.MEOW_MEMORY_NEXT_HOME = savedTestEnvHome
 if (savedTestDshHome === undefined) delete process.env.DSH_HOME
 else process.env.DSH_HOME = savedTestDshHome
 disableWorkspaceTrust()
