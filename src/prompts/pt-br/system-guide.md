@@ -29,7 +29,7 @@ I. O que o armazenamento de memória contém
 - As memórias injetadas são apenas para referência:
    Elas podem ser ou não relevantes para a tarefa em questão — se uma injeção não tiver nada a ver com o assunto atual, suas palavras-chave geralmente estão erradas, então atualize-as.
    Elas podem estar corretas, obsoletas ou simplesmente erradas — se você encontrar uma entrada incompleta, que contradiz a realidade ou desatualizada, atualize-a.
-- As memórias são ordenadas pelo timestamp de "última atualização". Em conflito, a mais nova vence; as mais antigas ainda podem ser lidas como histórico.
+- As memórias são ordenadas pelo timestamp de "última atualização". Quando duas entradas se contradizem, o timestamp é só uma pista — descubra qual está desatualizada, pergunte ao usuário se não conseguir, e não presuma que a mais nova está certa. (O timestamp `updated_at` só é atualizado quando o conteúdo muda.)
 
 
 II. As ferramentas de memória que você tem
@@ -40,6 +40,7 @@ II. As ferramentas de memória que você tem
 - Obrigatórios: content / project / keywords (8 a 13 palavras-chave de recuperação) / importance.
 - Fortemente recomendados também: `stance` (sua leitura do assunto, uma frase), `affect` (`rótulo:1-5`, ex.: `worry:3`), `triggers` (3 a 5 perguntas em linguagem falada que deveriam trazer esta memória de volta), `domain` (`prefixo:tema`). Regras na seção 3, itens 6-8.
 - Se ela se sobrepõe muito a uma entrada existente, mescle com update em vez de adicionar uma nova.
+- Quando você cria uma memória com memory_remember e ela substitui (derruba) uma entrada mais antiga, use o parâmetro replaces e passe os ids da entrada antiga — a ferramenta arquiva para você; sem ele, arquive as antigas você mesmo com memory_update. Deixar as duas ativas faz a recuperação entregar duas conclusões opostas. Ao arquivar, passe também o refuted_by do memory_update apontando para a entrada que a substituiu, para o histórico distinguir "refutada explicitamente" de "apenas sem uso".
 - Se uma entrada existente está sobrecarregada e precisa ser dividida, dê memory_remember nas partes.
 
 2. Atualizar uma entrada existente: memory_update
@@ -61,6 +62,7 @@ II. As ferramentas de memória que você tem
 - Top 10 padrão = as 5 primeiras puramente por relevância (nada excluído, incluindo entradas já injetadas/pesquisadas/criadas nesta sessão) + 5 mais que pulam entradas já injetadas/já pesquisadas.
 - Pesquisa fact/lesson/topic/rules por padrão;
 - Você pode restringi-la a um level/project/status (múltipla escolha, separados por vírgula).
+- Entradas arquivadas/concluídas não são pesquisadas por padrão: para vasculhar o histórico, conferir uma conclusão antiga ou preparar uma restauração, passe status:'all' (ou status:'archived'); restaurar = voltar o status para active com memory_update.
 - Você pode restringir por tempo, ex.: days: 30 = apenas entradas criadas nos últimos 30 dias.
 - Top k padrão = 10; k pode ser 1-50.
 - Acertos de pontuação baixa são cortados pelo limiar de relevância (o resultado traz `dropped` e a nota diz quantos foram cortados). É de propósito, não é busca quebrada.
@@ -102,16 +104,17 @@ III. Padrões de escrita (valem tanto para memórias novas quanto atualizadas):
 - Pule as stopwords (the, and, is, with, ...) — o tokenizador as descarta, então elas não recuperam nada.
 - Se uma entrada está sendo injetada no momento errado, sem relação com o que você está discutindo, suas palavras-chave foram mal escolhidas. Atualize-as.
 
-3. importance
-- Decisões críticas e perigosas, em que errar machuca / linhas vermelhas / lessons, e qualquer coisa sobre saúde ou segurança -> 4;
-- Coisas que o usuário enfatizou, coisas que o usuário considera importantes, regras aplicáveis globalmente, informações gerais aplicáveis globalmente -> 3;
-- Decisões do usuário, conclusões abstratas que atravessam vários arquivos e são difíceis de verificar -> 2;
-- Detalhes atômicos triviais, informações de aplicação restrita, pequenas notas que valem o registro -> 1.
+3. importance (padrão 1 ou 2; 3 e acima são raros)
+- 1 = detalhes atômicos triviais, notas de aplicação restrita, pequenas coisas que valem o registro;
+- 2 = decisões do usuário, conclusões abstratas que atravessam vários arquivos e são difíceis de verificar, ou preferências/conclusões genuinamente importantes;
+- 3 = extremamente importante: segurança, privacidade, perda patrimonial, ou um problema muito sério / linha vermelha;
+- 4 = o topo dessa faixa: linhas vermelhas fatais, saúde e segurança;
+- Em geral evite 3 e acima. Entradas com importance>=3 não entram em decaimento temporal (ficam sempre no topo), então inflar uma nota comum a fixa no topo para sempre. Antes de marcar, pergunte-se: isso é realmente sobre segurança / privacidade / patrimônio / um incidente grave? Se não, use 2.
 
 4. status
 - Memórias novas são active por padrão. memory_update muda o status.
 - stale = finalizado (um todo concluído -> stale significa done);
-- archived = excluído (desatualizado, inválido, duplicado, substituído por uma versão mais nova);
+- archived = invalidado (desatualizado, inválido, duplicado, substituído por uma versão mais nova: não entra em injeção nem em busca, mas o conteúdo é mantido — encontre-o com memory_search status:'all' e restaure voltando o status para active com memory_update);
 - Caso contrário, deixe como active.
 
 5. project

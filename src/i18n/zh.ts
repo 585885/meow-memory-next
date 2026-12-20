@@ -38,6 +38,10 @@ export const zh: Record<UiKey, string> = {
   'notice.dream.interrupted': '▸ 梦境记忆整理已中断，稍后自动重试。',
 
   // ── 会话菜单 ──────────────────────────────────────────────────────────────
+  'menu.trust': '信任此工作区的记忆库',
+  'menu.trusted': '记忆库已信任 ✓',
+  'menu.trustDone': '已信任此工作区的记忆库：注入 / 检索 / 整理即刻恢复',
+  'menu.trustFailed': '信任失败：写入注册表失败，请检查 meow-memory-next 全局目录权限',
   'part.menu': '记忆参与',
   'part.state.active': '功能全开',
   'part.state.writeonly': '不自动注入',
@@ -118,7 +122,7 @@ export const zh: Record<UiKey, string> = {
   'settings.field.dream.timeZone.label': '抑制时段时区',
   'settings.field.dream.timeZone.hint': '峰时窗口按此固定时区计算（与系统时钟无关）',
   'settings.field.dream.rulesReviewDays.label': '准则防 churn 天数',
-  'settings.field.dream.rulesReviewDays.hint': 'updated_at 距今超该天数的稳定准则不进 dream 第 1 轮；0=不过滤',
+  'settings.field.dream.rulesReviewDays.hint': '内容超过该天数没改过的稳定准则不进 dream 第 1 轮；0=不过滤',
   'settings.field.evolve.enabled.label': '技能沉淀（dream 第 4 组）',
   'settings.field.evolve.enabled.hint': '把反思攒下的可复用经验真的写成 skill 文件（<homeDir>/skills/<slug>/SKILL.md）；关闭后 dream 只跑前三组',
   'settings.field.evolve.maxPerRound.label': '每轮最多沉淀几个',

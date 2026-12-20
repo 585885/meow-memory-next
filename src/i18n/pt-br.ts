@@ -40,6 +40,10 @@ export const ptBr: Record<UiKey, string> = {
   'notice.dream.interrupted': '▸ Tarefa de consolidação ociosa de memória interrompida; nova tentativa automática em breve.',
 
   // ── menu da sessão ────────────────────────────────────────────────────────
+  'menu.trust': 'Confiar na biblioteca de memória deste workspace',
+  'menu.trusted': 'Biblioteca de memória confiável ✓',
+  'menu.trustDone': 'Biblioteca confiada: injeção, busca e consolidação retomadas',
+  'menu.trustFailed': 'Falha ao confiar: não foi possível gravar o registro (verifique as permissões do diretório global do meow-memory-next)',
   'part.menu': 'Participação de memória',
   'part.state.active': 'Tudo ativo',
   'part.state.writeonly': 'Sem injeção automática',
@@ -120,7 +124,7 @@ export const ptBr: Record<UiKey, string> = {
   'settings.field.dream.timeZone.label': 'Fuso das janelas de supressão',
   'settings.field.dream.timeZone.hint': 'As janelas de pico são calculadas neste fuso fixo (independente do relógio do sistema)',
   'settings.field.dream.rulesReviewDays.label': 'Dias anti-churn das regras',
-  'settings.field.dream.rulesReviewDays.hint': 'Regras estáveis com updated_at mais antigo que esses dias ficam fora da 1ª rodada do dream; 0 = sem filtro',
+  'settings.field.dream.rulesReviewDays.hint': 'Regras estáveis cujo conteúdo não muda há mais desses dias ficam fora da 1ª rodada do dream; 0 = sem filtro',
   'settings.field.evolve.enabled.label': 'Destilação de skills (4ª rodada do dream)',
   'settings.field.evolve.enabled.hint': 'Grava as lições reutilizáveis coletadas na reflexão como arquivos de skill reais (<homeDir>/skills/<slug>/SKILL.md); desligado, o dream roda só as três primeiras rodadas',
   'settings.field.evolve.maxPerRound.label': 'Máximo de skills por rodada',

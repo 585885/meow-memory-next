@@ -9,11 +9,14 @@
 - memory_remember.param.project: Required. Project name (must be a concrete project name when level=project); use "global" for globally applicable information; comma-separate several projects, e.g. "dsh,femo".
 - memory_remember.param.subcategory: project subcategory: overview=purpose and summary / structure=architecture / decisions=technical decisions / quotes=the user's own words / ops=deployment and data / todo=in progress.
 - memory_remember.param.goal: The topic's goal sentence (recommended when level=topic, e.g. "get the femGen integration working").
-- memory_remember.param.importance: Importance (any number, no upper bound; soft guide 1-4: 4=fatal red line / health and safety, 3=stressed by the user / globally applicable, 2=a user decision or an abstract conclusion, 1=trivia).
+- memory_remember.param.importance: Importance (default 1 or 2, generally avoid 3 and above: 1=trivial atomic details, 2=a user decision / abstract conclusion or a genuinely important conclusion, 3=extremely important (safety / privacy / property loss / a very serious problem), 4=fatal red line / health and safety; note importance>=3 skips time decay, so an inflated mark stays on top forever).
 - memory_remember.param.corrected: Whether this is something the user corrected (for level=lesson).
 - memory_remember.param.keywords: Keywords you choose (the reflection/dream rounds ask for 8-13 content words; omit it and they are extracted automatically). A JSON array or a comma-separated string both work: e.g. "keywords": ["login", "auth"] or "keywords": "login, auth".
+- memory_remember.param.replaces: Optional. Which older entries this new one replaces (overturns): pass their ids (an array, or comma-separated id text) — a shortcut that saves a step: on a successful write the tool archives those entries for you (archived: no longer injected or searched; content is kept and can be restored any time) and the reply lists the ids actually archived. Without it you just archive the old entries yourself with memory_update afterwards. Look ids up with memory_search first when unsure, or pass the full 36-character id; ids that are missing or ambiguous are never guessed — they come back verbatim in the reply.
 - memory_remember.out.keywords: The keywords actually stored (auto-extracted; after a merge, the latest value).
 - memory_remember.out.project: The project actually recorded (if any).
+- memory_remember.out.archived: Ids of older entries set to archived because this new entry replaces them (idempotently includes ones already archived).
+- memory_remember.out.replacesMissing: Entries in replaces that were not found, or whose short id matched several rows (not archived — retry with the full id).
 
 ### memory_search
 
@@ -21,7 +24,7 @@
 - memory_search.param.query: Search keywords or sentence (required, must not be empty; e.g. "memory plugin deployment").
 - memory_search.param.level: Restrict to levels, comma-separated: fact/lesson/topic/rules/project/soul/user (default fact,lesson,topic,rules).
 - memory_search.param.project: Filter by project name (comma-separated, OR semantics, e.g. "dsh,femo"; "global" and unlabeled entries are always included).
-- memory_search.param.status: Filter by status (comma-separated: active/archived/stale/all; default active, where a stale todo counts as completed and still participates; including all = no filter).
+- memory_search.param.status: Filter by status (comma-separated: active/archived/stale/all; default active, where a stale todo counts as completed and still participates; including all = no filter). Archived entries are not found by default: pass all or archived to dig up history or prepare a restore; restore by setting status back to active with memory_update.
 - memory_search.param.days: Only entries created in the last N days (by creation time).
 - memory_search.param.k: Maximum number of results.
 - memory_search.param.content_max: Truncate each entry's content to this length, 0=full text.
@@ -30,7 +33,8 @@
 - memory_search.out.hits.id: Full memory id (pass it to memory_read/memory_update/memory_find_similar).
 - memory_search.out.hits.keywords: The entry's keywords (extracted by an LLM or automatically).
 - memory_search.out.hits.project: Project the entry belongs to; ""=unlabeled; globally applicable entries read "global".
-- memory_search.out.hits.updated_at: Memory timestamp (last update, in milliseconds).
+- memory_search.out.hits.updated_at: Memory timestamp (last update: when the content was last changed; being re-checked during consolidation does not count; in milliseconds).
+- memory_search.out.hits.refuted_by: Reverse pointer: which memory refuted/replaced this one (full id; only present when browsing history / status:'all'). A value means it was explicitly refuted, as opposed to simply unused.
 - memory_search.out.hits.explain: Raw BM25 keyword score (importance/recencyWeight/status are returned alongside in the same object).
 
 ### memory_find_similar
@@ -48,14 +52,15 @@
 
 ### memory_update
 
-- memory_update.description: Update a memory (content / importance / status / project / topic goal sentence / keywords, ...). status values: active / stale (finished: a completed todo, a topic that reached its goal -> stale means done) / archived (deleted: out of date, void, duplicated, or superseded entries).
+- memory_update.description: Update a memory (content / importance / status / project / topic goal sentence / keywords, ...). status values: active / stale (finished: a completed todo, a topic that reached its goal -> stale means done) / archived (invalidated: out of date, void, duplicated, superseded by a newer version — no longer injected or searched, but the content is kept; find it with memory_search status:'all', then set status back to active here to restore it).
 - memory_update.param.id: Memory id.
 - memory_update.param.content: New content (when rewriting a topic: cause, course, development, outcome, <=180 words).
 - memory_update.param.status: New status.
-- memory_update.param.importance: New importance (any number, no upper bound; soft guide 1-4: 4=fatal red line / health and safety, 3=stressed by the user / globally applicable, 2=a user decision or an abstract conclusion, 1=trivia).
+- memory_update.param.importance: New importance (default 1 or 2, generally avoid 3 and above: 1=trivial atomic details, 2=a user decision / abstract conclusion or a genuinely important conclusion, 3=extremely important (safety / privacy / property loss / a very serious problem), 4=fatal red line / health and safety; note importance>=3 skips time decay, so an inflated mark stays on top forever).
 - memory_update.param.goal: New goal sentence (topic).
 - memory_update.param.project: New project name (project/fact/lesson/rules/topic); use "global" for globally applicable information; comma-separate several projects; an empty string clears it (unlabeled).
 - memory_update.param.keywords: Keywords you choose (fix or extend them whenever you notice they are off; omitting the parameter or passing an empty array leaves the keywords untouched). A JSON array or a comma-separated string both work.
+- memory_update.param.refuted_by: Optional. Which memory refuted/replaced this one: pass its id (a short id must match exactly one entry, otherwise use the full 36-char id). Pass it together with archiving an old entry so history can tell "explicitly refuted" apart from "just unused"; pass an empty string to clear it.
 
 ### memory_project
 

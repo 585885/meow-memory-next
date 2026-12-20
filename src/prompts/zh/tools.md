@@ -9,11 +9,14 @@
 - memory_remember.param.project: 必填。项目名（level=project 时必须是具体项目名）；全局适用的信息填"全局"；同时适用于多个项目时用英文逗号分隔，如"dsh,femo"。
 - memory_remember.param.subcategory: project 子类：overview=目标概述/structure=项目结构/decisions=技术决策/quotes=用户原话/ops=部署与数据/todo=进行中。
 - memory_remember.param.goal: 话题目标句（level=topic 建议填，如"让 femGen 集成可用"）。
-- memory_remember.param.importance: 重要性（数字即可，不设上限；软引导 1-4：4=致命红线/健康安全，3=用户强调/全局适用，2=用户决策抽象总结，1=琐碎）。
+- memory_remember.param.importance: 重要性（默认 1 或 2，一般避免 3 及 3 以上：1=琐碎原子信息，2=用户决策/抽象总结或确实重要的结论，3=极其极其重要（安全/隐私/财产损失/非常严重的问题），4=致命红线/健康安全；注意 importance≥3 不参与时间衰减，标高了会永久霸榜）。
 - memory_remember.param.corrected: 是否为用户纠正的内容（level=lesson 时）。
 - memory_remember.param.keywords: 手动指定关键词（反思/dream 轮要求提取 8-13 个内容词；不传则自动 bigram 提取）。JSON 数组或逗号分隔字符串均可：例如 "keywords": ["登录", "鉴权"] 或 "keywords": "登录, 鉴权"。
+- memory_remember.param.replaces: 可选。这条新记忆取代（推翻）了哪几条旧记忆：传旧条目的 id（数组，或逗号分隔的 id 文本）——省一步，写入成功后工具会顺手把这些旧条目归档（archived：不再参与注入与检索，内容不删、可随时恢复），回执里列出实际归档的 id。不传就自己写完后用 memory_update 归档旧条。拿不准 id 先 memory_search 查，或用完整 36 位 id；找不到/命中多条的不猜、原样回执。
 - memory_remember.out.keywords: 实际存储的关键词（自动提取；合并后为最新值）。
 - memory_remember.out.project: 实际归属项目（若有）。
+- memory_remember.out.archived: 因为被这条新记忆取代而置为 archived 的旧条目 id（含本来已是 archived 的，幂等）。
+- memory_remember.out.replacesMissing: replaces 里没找到、或短 id 命中多条的条目（未归档，需要改用完整 id 重试）。
 
 ### memory_search
 
@@ -21,7 +24,7 @@
 - memory_search.param.query: 检索关键词/句子（必填，不能为空；例："记忆插件 部署"）。
 - memory_search.param.level: 限定层级，逗号多选：fact/lesson/topic/rules/project/soul/user（默认 fact,lesson,topic,rules）。
 - memory_search.param.project: 按项目名过滤（逗号多选，OR 语义，如 "dsh,femo"；"全局"/未标记条目天然包含）。
-- memory_search.param.status: 按状态过滤（逗号多选：active/archived/stale/all；默认 active，todo 类的 stale 视为已完成参与；含 all=不过滤）。
+- memory_search.param.status: 按状态过滤（逗号多选：active/archived/stale/all；默认 active，todo 类的 stale 视为已完成参与；含 all=不过滤）。已归档条目默认搜不到：翻旧账/查历史结论/准备恢复时传 all 或 archived，恢复用 memory_update 把 status 改回 active。
 - memory_search.param.days: 只看最近 N 天创建的条目（按创建时间）。
 - memory_search.param.k: 返回条数上限。
 - memory_search.param.content_max: 每条内容截断长度，0=全文。
@@ -30,7 +33,8 @@
 - memory_search.out.hits.id: 完整记忆 id（可传给 memory_read/memory_update/memory_find_similar）。
 - memory_search.out.hits.keywords: 记忆关键词列表（LLM 提取或自动 bigram）。
 - memory_search.out.hits.project: 项目归属；""=未标记；全局信息为"全局"。
-- memory_search.out.hits.updated_at: 记忆时间戳（最后更新时间，毫秒）。
+- memory_search.out.hits.updated_at: 记忆时间戳（最后更新时间：内容最后一次被改写；整理时复查确认不算，毫秒）。
+- memory_search.out.hits.refuted_by: 反向指针：这条被哪条记忆推翻/取代（完整 id；只有查历史/status:'all' 时才有值）。有值 = 被明确否决过，区别于"只是没人再用了"。
 - memory_search.out.hits.explain: bm25 关键词原始分（importance/recencyWeight/status 随行返回，不单独描述）。
 
 ### memory_find_similar
@@ -48,14 +52,15 @@
 
 ### memory_update
 
-- memory_update.description: 更新记忆库中某条记忆（内容/重要性/状态/项目归属/话题目标句/关键词等）。 status 取值：active / stale（完结：todo 完成、话题达成目标 → stale 视为 done）/ archived（删除，过时作废/重复/被替代的条目）。
+- memory_update.description: 更新记忆库中某条记忆（内容/重要性/状态/项目归属/话题目标句/关键词等）。 status 取值：active / stale（完结：todo 完成、话题达成目标 → stale 视为 done）/ archived（失效：过时、作废、重复、被替代的旧版本——不参与注入与检索，但内容保留；memory_search 传 status:'all' 可查到，再用本工具把 status 改回 active 即可恢复）。
 - memory_update.param.id: 记忆 id。
 - memory_update.param.content: 新内容（topic 重写时用：起因经过发展结果 ≤300 字）。
 - memory_update.param.status: 新状态。
-- memory_update.param.importance: 新重要性（数字即可，不设上限；软引导 1-4：4=致命红线/健康安全，3=用户强调/全局适用，2=用户决策抽象总结，1=琐碎）。
+- memory_update.param.importance: 新重要性（默认 1 或 2，一般避免 3 及 3 以上：1=琐碎原子信息，2=用户决策/抽象总结或确实重要的结论，3=极其极其重要（安全/隐私/财产损失/非常严重的问题），4=致命红线/健康安全；注意 importance≥3 不参与时间衰减，标高了会永久霸榜）。
 - memory_update.param.goal: 新目标句（topic）。
 - memory_update.param.project: 新项目名（project/fact/lesson/rules/topic）；全局信息填"全局"；多个项目用英文逗号分隔；传空字符串 = 清空归属（未标记）。
 - memory_update.param.keywords: 手动指定关键词（发现不准时主动修正/补充；不传或空数组 = 不更新关键词）。JSON 数组或逗号分隔字符串均可。
+- memory_update.param.refuted_by: 可选。这条被哪条记忆推翻/取代了：传那条的 id（短 id 须唯一命中，否则用完整 36 位）。归档旧条目时一起传，历史里就能区分"被明确否决"和"只是没人用"；传空字符串 = 清空（解除否决）。
 
 ### memory_project
 

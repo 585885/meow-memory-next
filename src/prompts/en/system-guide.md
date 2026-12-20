@@ -29,7 +29,7 @@ I. What the memory store holds
 - Injected memories are for reference only:
    They may or may not be relevant to the task at hand — if an injection has nothing to do with the current topic, its keywords are usually off, so update them.
    They may be accurate, stale, or plain wrong — if you find an entry that is incomplete, contradicts reality, or is out of date, update it.
-- Memories are ordered by "last updated" timestamp. On conflict the newest wins; older ones can still be read as history.
+- Memories are ordered by "last updated" timestamp. When two entries conflict, the timestamp is only a hint — work out which one is out of date, ask the user if you can't, and don't assume the newer one is right. (The `updated_at` timestamp only updates when the content is changed.)
 
 
 II. The memory tools you have
@@ -40,6 +40,7 @@ II. The memory tools you have
 - Required: content / project / keywords (8-13 retrieval keywords) / importance.
 - Strongly recommended as well: `stance` (your read of the matter, one sentence), `affect` (`label:1-5`, e.g. `worry:3`), `triggers` (3-5 spoken-style questions that should bring this memory back), `domain` (`prefix:topic`). Rules in section 3, items 6-8.
 - If it heavily overlaps an existing entry, merge with update instead of adding a new one.
+- When you create a memory with memory_remember and it replaces (overturns) an older one, use the replaces parameter and pass the old entry's ids — the tool archives them for you; without it, archive the old entries yourself with memory_update. Leaving both active makes retrieval hand you two opposite conclusions. When archiving, also pass memory_update's refuted_by pointing at the entry that replaced it, so history can tell "explicitly refuted" from "just no longer used".
 - If an existing entry is overloaded and needs splitting, memory_remember the pieces.
 
 2. Update an existing entry: memory_update
@@ -61,6 +62,7 @@ II. The memory tools you have
 - Default top 10 = the first 5 purely by relevance (nothing excluded, including entries already injected/searched/created this session) + 5 more that skip already-injected/already-searched entries.
 - Searches fact/lesson/topic/rules by default;
 - You can restrict it to a level/project/status (multi-select, comma-separated).
+- Archived/finished entries are not searched by default: to dig up history, check an old conclusion, or restore an entry, pass status:'all' (or status:'archived'); restoring means setting status back to active with memory_update.
 - You can restrict by time, e.g. days: 30 = only entries created in the last 30 days.
 - Default top k = 10; k can be 1-50.
 - Low-scoring hits are cut by the relevance gate (the result carries `dropped` and the note says how many were cut). That is by design, not a broken search.
@@ -102,16 +104,17 @@ III. Writing standards (they apply to both new and updated memories):
 - Skip stopwords (the, and, is, with, ...) — the tokenizer drops them, so they retrieve nothing.
 - If an entry is being injected at the wrong moment, with no bearing on what you are discussing, its keywords are poorly chosen. Update them.
 
-3. importance
-- Critical, dangerous, get-it-wrong-and-it-hurts decisions / red lines / lessons, and anything about health or safety -> 4;
-- Things the user stressed, things the user considers important, globally applicable rules, globally applicable general information -> 3;
-- User decisions, abstract conclusions spanning several files and hard to verify -> 2;
-- Trivial atomic details, narrowly applicable information, small notes worth jotting down -> 1.
+3. importance (default 1 or 2; 3 and above are rare)
+- 1 = trivial atomic details, narrowly applicable notes, small things worth jotting down;
+- 2 = user decisions, abstract conclusions spanning several files and hard to verify, or genuinely important preferences/conclusions;
+- 3 = extremely important: safety, privacy, property loss, or a very serious problem / red line;
+- 4 = the top of that band: fatal red lines, health and safety;
+- Generally avoid 3 and above. Entries with importance>=3 skip time decay (they stay on top forever), so inflating one pins an ordinary note at the top permanently. Before tagging, ask yourself: is this really about safety / privacy / property / a severe incident? If not, use 2.
 
 4. status
 - New memories default to active. memory_update changes status.
 - stale = finished (a completed todo -> stale means done);
-- archived = deleted (out of date, void, duplicated, superseded by a newer version);
+- archived = invalidated (out of date, void, duplicated, superseded by a newer version: no longer injected or searched, but the content is kept — find it with memory_search status:'all', restore it by setting status back to active with memory_update);
 - Otherwise leave it active.
 
 5. project
