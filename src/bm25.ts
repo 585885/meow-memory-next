@@ -22,7 +22,7 @@ export interface Doc {
   keywords: string[]
   importance: number
   created_at: number
-  /** 记忆时间戳 = 最后更新时间。 */
+  /** 记忆时间戳 = 最后更新时间（只有内容被改写才前进；整理复查打的是 last_verified_at）。 */
   updated_at: number
   /** #91：最后使用时间（自动注入/检索命中时刷新）。衰减按"多久没用过"而非
    *  "多久没被编辑"——从未被用（null/缺省）回退 updated_at。 */
@@ -153,6 +153,35 @@ const ZH_HIT_STOPWORDS = new Set<string>([
 function makeHitKeep(stopwords: ReadonlySet<string>): (ts: string[]) => string[] {
   return (ts: string[]): string[] =>
     ts.filter((t) => t.length >= 2 && !/^\d{1,2}$/.test(t) && !ZH_HIT_STOPWORDS.has(t) && !stopwords.has(t))
+}
+
+/**
+ * 标识符关键词是否整词出现在用户消息里（#140 报告第 3 点，实测确认真实缺口）。
+ * 含 ASCII 字母或数字的关键词（型号7 / X7 / dsh / 3081）自带边界，整词出现即强信号放行。
+ * 边界要求：命中处左右都不能是字母数字——避免「ai」蹭到「said」、「X7」蹭到「X70」。
+ * 不进这条通道的两类：
+ * - 1-2 位纯数字（「7」会匹配一切，仍按 #122 拦下）；
+ * - 纯 CJK 关键词（#126 已否决子串匹配：中文无词边界，「测试」会被「压力测试」蹭到）。
+ * 背景：tokenize('型号7') = ['型号','7']，命中链路把「7」当纯数字滤掉、只剩「型号」，
+ * 单关键词单 token 过不了「≥2 个关键词命中 / 任一命中 token≥3 字符」的门槛，于是
+ * 「型号7」这种最自然的标识符写法反而永远命中不了。
+ */
+function identifierInQuery(keyword: string, query: string): boolean {
+  const k = keyword.trim().toLowerCase()
+  if (k.length < 2) return false
+  if (!/[a-z0-9]/.test(k)) return false
+  if (/^\d{1,2}$/.test(k)) return false
+  const hay = query.toLowerCase()
+  let from = 0
+  while (from <= hay.length - k.length) {
+    const i = hay.indexOf(k, from)
+    if (i < 0) return false
+    const before = i === 0 ? '' : hay[i - 1]
+    const after = i + k.length >= hay.length ? '' : hay[i + k.length]
+    if (!/[a-z0-9]/.test(before) && !/[a-z0-9]/.test(after)) return true
+    from = i + 1
+  }
+  return false
 }
 
 // Porter stemmer（Porter 1980 原始算法，零依赖移植）。词干只用于匹配，不入库、不展示，
@@ -331,6 +360,21 @@ export function recencyWeight(ageMs: number): number {
   return 0.08
 }
 
+/** #140（v0.34.0）：衰减里"使用时间"的权重（剩下 0.75 给内容时间）。
+ *  #91 原口径只按"最后使用时间"算年龄——被搜到一次年龄就归零、权重回满 1.0，
+ *  于是"被反复挖出来的错误记忆"能永远压住"写得更新、但没人搜的正确教训"（#140 报告人实证）。
+ *  现在两段加权：内容年龄（这条信息多旧）占 75%，使用年龄（最近多常被用）占 25%。
+ *  "被搜到"仍然有用（最多把权重往上抬 25%），但救不活一条老条目。
+ *  从未被用过时 last_accessed_at 为空，两段同值 → 权重 = 纯内容年龄。 */
+export const ACCESS_WEIGHT = 0.25
+
+/** 衰减权重 = (1-ACCESS_WEIGHT)×内容年龄档 + ACCESS_WEIGHT×使用年龄档（见 ACCESS_WEIGHT）。 */
+export function decayWeight(now: number, updatedAt: number, accessedAt: number | null | undefined): number {
+  const wContent = recencyWeight(now - updatedAt)
+  const wAccess = recencyWeight(now - (accessedAt ?? updatedAt))
+  return (1 - ACCESS_WEIGHT) * wContent + ACCESS_WEIGHT * wAccess
+}
+
 export interface RankedHit {
   id: string
   level: string
@@ -433,9 +477,9 @@ export function search(query: string, docs: Doc[], opts: SearchOptions = {}): Ra
     if (raw[di] <= 0) continue
     let w = 1
     if (now !== null && docs[di].importance < 3 && !(raw[di] >= 0.85 * maxRaw)) {
-      // #91：艾宾浩斯按"最后使用时间"（last_accessed_at，从未被用回退 updated_at）——
-      // updated_at 只在编辑时刷新，长期在用但没人改的记忆会被误判成过期。
-      w = recencyWeight(now - (docs[di].last_accessed_at ?? docs[di].updated_at))
+      // #91/#140：内容年龄为主、使用年龄为辅（见 decayWeight）——被搜到仍加分，
+      // 但不再"命中即回满"，错误条目无法靠反复被挖出长期钉在头部。
+      w = decayWeight(now, docs[di].updated_at, docs[di].last_accessed_at)
     }
     hits.push({
       id: docs[di].id,
@@ -458,18 +502,29 @@ export function search(query: string, docs: Doc[], opts: SearchOptions = {}): Ra
 
 /**
  * 关键词命中打分（每消息命中链路专用）：
- *   score = 交集分 × 覆盖率 × 艾宾浩斯(updated_at) × importance 权重 × title 加成
+ *   score = 交集分 × 覆盖率 × 艾宾浩斯(内容 80% + 使用 20%) × importance 权重 × title 加成
  * - 匹配面 = 调用方准备的 docs.content（记忆 keywords 串，或旧条目回退的内容片段）+ title；
  *   query = 用户消息全文 bigram；
  * - 交集分 = Σ(命中的词条 × query 词频 × idf)——稀有词命中含金量高；
  * - 覆盖率 = 命中词条数 / 该记忆匹配面词条总数——防"一个词碰瓷上榜"；
- * - 艾宾浩斯按记忆时间戳（updated_at）衰减，importance≥3 或超级匹配（≥0.85×本轮最高交集分）豁免；
+ * - 艾宾浩斯衰减按「内容年龄 80% + 使用年龄 20%」加权（#140；使用年龄缺省回退内容年龄），
+ *   importance≥3 或超级匹配（≥0.85×本轮最高交集分）豁免；
  * - importance 权重 = 1 + (importance-1)×0.25（3 星 ×1.5）；title 被命中 ×1.2。
  */
 export function keywordHitScore(query: string, docs: Doc[], opts: SearchOptions = {}): RankedHit[] {
   const k = opts.k ?? 2
   const now = opts.now === undefined ? Date.now() : opts.now
   const hitKeep = makeHitKeep(new Set(opts.stopwords ?? []))
+  // #126：关键词词项 token 集按文本缓存（同库关键词大量跨条目复用，防每候选逐关键词重切）
+  const kwTokCache = new Map<string, string[]>()
+  const kwTokensOf = (k: string): string[] => {
+    let ts = kwTokCache.get(k)
+    if (ts === undefined) {
+      ts = hitKeep(tokenize(k))
+      kwTokCache.set(k, ts)
+    }
+    return ts
+  }
   // #103：过滤单字符 token（en 碎片）；#122：命中链路再滤纯数字 + 中文功能词
   //（两侧同滤：query 侧防字面碎片撞库，doc 侧防数字/功能词关键词占分母与假词项）。
   const q = hitKeep(tokenize(query))
@@ -509,22 +564,35 @@ export function keywordHitScore(query: string, docs: Doc[], opts: SearchOptions 
   const qLen = q.length
   for (let di = 0; di < docs.length; di++) {
     if (raw[di] <= 0) continue
-    // #122 准入门槛：「宁缺毋滥」——≥2 个多不同 token 命中；唯一 token 命中需是「强信号」：
-    // 该 token 是记忆关键词的完整词项（2 字关键词全词命中，如「旋转」），或 token 本身
-    // ≥3 字符（端口 3081/版本 10.11 拆出的 3 位数字段/英文标识符 ABBrobot——无关键词
-    // 旧条目回退全文匹配时，标识符是唯一的强信号）。跨词假 bigram（格子本身×棋子本体
-    // →「子本」，df=1、idf 极高也拦不住）与 1-2 位数字、功能词的单命中全部拦下；
-    // 多字关键词全匹配自带 ≥2 个 bigram，走 ≥2 overlap 通道。
+    // #126 规则 D（与上游、与 fork 首版 HEAD 一致）：有 keywords 的条目按「命中的不同关键词个数」计门槛，
+    // 不数 token——中文 bigram 让一个三字词自带 2 个 token（看起来→看起+起来），数 token 等价于「撞上 1 个三字词」。
+    // 本地工作区 12-11 的未提交改写把这里退回成 token 计数 + strongSingle（overlap<2 也放行），实测会让
+    // 纯中文关键词被正文子串蹭中（上游 #140 回归用例「压力测试」失败），故恢复规则 D；本地字段加权分词/缓存优化保留。
     let overlap = 0
-    let onlyToken = ''
-    for (const t of qTf.keys()) if (entries[di].tf.has(t)) { overlap++; onlyToken = t }
-    const strongSingle = onlyToken.length >= 3 || (docs[di].keywords ?? []).includes(onlyToken)
-    if (overlap < 2 && !strongSingle) continue
+    let anyLong = false
+    for (const t of qTf.keys()) if (entries[di].tf.has(t)) { overlap++; if (t.length >= 3) anyLong = true }
+    const kws = docs[di].keywords ?? []
+    let pass: boolean
+    if (kws.length > 0) {
+      let kwHit = 0
+      let idKw = false
+      for (const k of kws) {
+        const ts = kwTokensOf(k)
+        if (ts.length > 0 && ts.some((t) => qTf.has(t))) kwHit++
+        // #140：标识符关键词（含 ASCII 字母/数字）整词出现在消息里 → 同「强信号」放行（型号7 / X7；纯数字「7」仍拦）。
+        if (!idKw && identifierInQuery(k, query)) idKw = true
+      }
+      pass = kwHit >= 2 || anyLong || idKw
+    } else {
+      // 无关键词旧条目（匹配面=正文前 100 字）：#122 原 token 门槛不动（#126 确认对它们无增量收益）。
+      pass = overlap >= 2 || anyLong
+    }
+    if (!pass) continue
     const len = entries[di].len
     const coverage = len > 0 ? overlap / Math.min(len, qLen) : 0
     let w = 1
     if (now !== null && docs[di].importance < 3 && !(raw[di] >= 0.85 * maxRaw)) {
-      w = recencyWeight(now - (docs[di].last_accessed_at ?? docs[di].updated_at)) // #91 同 search：按最后使用时间衰减
+      w = decayWeight(now, docs[di].updated_at, docs[di].last_accessed_at) // #140：内容 80% + 使用 20%
     }
     const impW = 1 + (docs[di].importance - 1) * 0.25
     const titleHit = (entries[di].titleToks ?? []).some((t) => qTf.has(t))

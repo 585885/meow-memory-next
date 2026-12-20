@@ -13,3 +13,7 @@ mytrashbin/
 /.pr-body.md
 /.pr-body-*.md
 /storage/
+
+node_modules/
+.contract-tmp/
+.entry-test.ts

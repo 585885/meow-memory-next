@@ -49,6 +49,10 @@ export const en: Record<UiKey, string> = {
   'notice.dream.interrupted': '▸ Memory dream task interrupted; retrying automatically later.',
 
   // ── session menu ──────────────────────────────────────────────────────────
+  'menu.trust': "Trust this workspace's memory library",
+  'menu.trusted': 'Memory library trusted ✓',
+  'menu.trustDone': "Trusted this workspace's memory library: injection, retrieval and consolidation resumed",
+  'menu.trustFailed': 'Trust failed: could not write the trust registry (check the meow-memory-next global directory permissions)',
   'part.menu': 'Memory participation',
   'part.state.active': 'All on',
   'part.state.writeonly': 'No auto-injection',
@@ -129,7 +133,7 @@ export const en: Record<UiKey, string> = {
   'settings.field.dream.timeZone.label': 'Timezone for suppression windows',
   'settings.field.dream.timeZone.hint': 'Peak windows are computed in this fixed timezone (independent of the system clock)',
   'settings.field.dream.rulesReviewDays.label': 'Rules anti-churn days',
-  'settings.field.dream.rulesReviewDays.hint': 'Stable rules whose updated_at is older than this many days skip dream round 1; 0 = no filter',
+  'settings.field.dream.rulesReviewDays.hint': 'Stable rules whose content has not changed for more than this many days skip dream round 1; 0 = no filter',
   'settings.field.evolve.enabled.label': 'Skill distillation (dream round 4)',
   'settings.field.evolve.enabled.hint': 'Write reusable lessons collected by reflection into real skill files (<homeDir>/skills/<slug>/SKILL.md); off = dream runs the first three rounds only',
   'settings.field.evolve.maxPerRound.label': 'Max skills per round',

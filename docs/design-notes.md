@@ -34,7 +34,7 @@ Therefore hits are based on **entry keywords** (LLM-extracted or auto bigram).
 The scoring formula:
 
 ```
-intersection × idf × coverage × Ebbinghaus decay (by memory timestamp) × importance weight × title bonus
+intersection × idf × coverage × Ebbinghaus decay (content age 75% + usage age 25%) × importance weight × title bonus
 ```
 
 Both `importance` and `title` participate in scoring, so filling them in accurately at write time pays off.
@@ -95,7 +95,7 @@ It fires on the next check cycle after the peak ends, and **a dream already in p
 
 ## 8. Why `rules` need anti-churn
 
-Re-reviewing long-stable `rules` turns into no-op "updates for the sake of updating". `dream.rulesReviewDays` defaults to 2 days: **stable rules whose `updated_at` is older than that are skipped in dream round 1**; `0` = no filter.
+Re-reviewing long-stable `rules` turns into no-op "updates for the sake of updating". `dream.rulesReviewDays` defaults to 2 days: **stable rules whose content has not changed for longer than that are skipped in dream round 1**; `0` = no filter. (The criterion is `updated_at` = content-change time, deliberately not `last_verified_at` — consolidation refreshes that on every pass, so using it would disable the filter entirely.)
 
 ---
 
@@ -168,9 +168,9 @@ Housing the memory db inside the workspace is the product's core design (the wor
 
 1. **Trust at creation** (getDb sees no memory.db → the plugin is about to create an empty one): but only if the `.meow-memory-next` directory was empty or absent at that moment — the "PROJECT.md only, no db" attack would otherwise slip through creation-trust plus autoMigrate; a non-empty directory (the ignore set covers only runtime residue like memory.db*/dream-debug.log) is not registered;
 2. **Upgrade seeding** (at apply, read `window-index.json` and register every workspace listed): that file also lives in the global home — unforgeable — and its semantics are exact: "actually opened on this machine before the upgrade" = a library from the trusted era; existing users never notice;
-3. **The `/meow-trust` command** (human confirmation): the single interaction point for new machines / restored backups / hand-copied directories; writes the registry and takes effect immediately (every gate is a live check, no restart).
+3. **The workspace row's "…" menu trust action** (human confirmation): the single interaction point for new machines / restored backups / hand-copied directories; writes the registry and takes effect immediately (every gate is a live check, no restart).
 
-**Untrusted = everything paused** (same short-circuit points as disabledWorkspaces: no injection, no hit chain, no dream, no reflection, all tools refused, no PROJECT.md migration), plus a one-time notice on the first round (bookkeeping likewise in the registry). The failure directions are deliberately asymmetric: gate disabled / registry IO failure → **fail-open** (identical to 0.31.x behaviour; the trust machinery must never kill memory); corrupt registry file → **fail-closed** (back to untrusted, re-run `/meow-trust`; the cost is one repeated notice, not a silent bypass).
+**Untrusted = everything paused** (same short-circuit points as disabledWorkspaces: no injection, no hit chain, no dream, no reflection, all tools refused, no PROJECT.md migration), plus a one-time notice on the first round (bookkeeping likewise in the registry). The failure directions are deliberately asymmetric: gate disabled / registry IO failure → **fail-open** (identical to 0.31.x behaviour; the trust machinery must never kill memory); corrupt registry file → **fail-closed** (back to untrusted, re-run the menu trust action; the cost is one repeated notice, not a silent bypass).
 
 ---
 

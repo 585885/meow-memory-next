@@ -9,11 +9,14 @@
 - memory_remember.param.project: Obrigatório. Nome do projeto (deve ser um nome concreto de projeto quando level=project); use "global" para informações aplicáveis globalmente; separe vários projetos por vírgula, ex.: "dsh,femwa".
 - memory_remember.param.subcategory: subcategoria de project: overview=propósito e resumo / structure=arquitetura / decisions=decisões técnicas / quotes=as palavras do próprio usuário / ops=implantação e dados / todo=em andamento.
 - memory_remember.param.goal: A frase de objetivo do topic (recomendada quando level=topic, ex.: "fazer a integração do femGen funcionar").
-- memory_remember.param.importance: Importância (qualquer número, sem limite superior; orientação suave 1-4: 4=linha vermelha fatal / saúde e segurança, 3=enfatizado pelo usuário / aplicável globalmente, 2=uma decisão do usuário ou uma conclusão abstrata, 1=trivialidade).
+- memory_remember.param.importance: Importância (padrão 1 ou 2, em geral evite 3 e acima: 1=detalhes atômicos triviais, 2=decisão do usuário / conclusão abstrata ou conclusão genuinamente importante, 3=extremamente importante (segurança / privacidade / perda patrimonial / problema muito sério), 4=linha vermelha fatal / saúde e segurança; note que importance>=3 não entra em decaimento temporal, então uma marca inflada fica no topo para sempre).
 - memory_remember.param.corrected: Se isto é algo que o usuário corrigiu (para level=lesson).
 - memory_remember.param.keywords: Palavras-chave que você escolhe (as rodadas de reflection/dream pedem de 8 a 13 palavras de conteúdo; omita e elas são extraídas automaticamente). Um array JSON ou uma string separada por vírgulas funcionam: ex. "keywords": ["login", "auth"] ou "keywords": "login, auth".
+- memory_remember.param.replaces: Opcional. Quais entradas antigas esta nova substitui (derruba): passe os ids delas (um array, ou o texto dos ids separados por vírgula) — um atalho que economiza um passo: numa escrita bem-sucedida a ferramenta arquiva essas entradas para você (archived: deixam de entrar em injeção e busca; o conteúdo é mantido e pode ser restaurado a qualquer momento) e a resposta lista os ids realmente arquivados. Sem ele, você mesmo arquiva as antigas depois com memory_update. Consulte os ids com memory_search quando não tiver certeza, ou passe o id completo de 36 caracteres; ids inexistentes ou ambíguos nunca são adivinhados — voltam como vieram na resposta.
 - memory_remember.out.keywords: As palavras-chave realmente armazenadas (extraídas automaticamente; após uma mesclagem, o valor mais recente).
 - memory_remember.out.project: O projeto realmente registrado (se houver).
+- memory_remember.out.archived: Ids das entradas antigas marcadas como archived porque esta nova as substituiu (inclui de forma idempotente as que já estavam archived).
+- memory_remember.out.replacesMissing: Entradas em replaces que não foram encontradas ou cujo id curto bateu em várias linhas (não arquivadas — tente de novo com o id completo).
 
 ### memory_search
 
@@ -21,7 +24,7 @@
 - memory_search.param.query: Palavras-chave ou frase de busca (obrigatória, não pode ficar vazia; ex.: "implantação do plugin de memória").
 - memory_search.param.level: Restringe a levels, separados por vírgula: fact/lesson/topic/rules/project/soul/user (padrão fact,lesson,topic,rules).
 - memory_search.param.project: Filtra por nome de projeto (separados por vírgula, semântica OR, ex.: "dsh,femwa"; entradas "global" e sem rótulo são sempre incluídas).
-- memory_search.param.status: Filtra por status (separados por vírgula: active/archived/stale/all; padrão active, em que um todo stale conta como concluído e ainda participa; incluir all = sem filtro).
+- memory_search.param.status: Filtra por status (separados por vírgula: active/archived/stale/all; padrão active, em que um todo stale conta como concluído e ainda participa; incluir all = sem filtro). Entradas arquivadas não aparecem por padrão: passe all ou archived para vasculhar o histórico ou preparar uma restauração; restaurar = voltar o status para active com memory_update.
 - memory_search.param.days: Apenas entradas criadas nos últimos N dias (por tempo de criação).
 - memory_search.param.k: Número máximo de resultados.
 - memory_search.param.content_max: Trunca o content de cada entrada neste comprimento, 0=texto completo.
@@ -30,7 +33,8 @@
 - memory_search.out.hits.id: id completo da memória (passe-o para memory_read/memory_update/memory_find_similar).
 - memory_search.out.hits.keywords: As palavras-chave da entrada (extraídas por um LLM ou automaticamente).
 - memory_search.out.hits.project: Projeto ao qual a entrada pertence; ""=sem rótulo; entradas aplicáveis globalmente mostram "global".
-- memory_search.out.hits.updated_at: Timestamp da memória (última atualização, em milissegundos).
+- memory_search.out.hits.updated_at: Timestamp da memória (última atualização: quando o conteúdo foi alterado pela última vez; ser reconferida na consolidação não conta; em milissegundos).
+- memory_search.out.hits.refuted_by: Ponteiro reverso: qual memória refutou/substituiu esta (id completo; só aparece ao navegar o histórico / status:'all'). Ter valor significa que foi refutada explicitamente, e não apenas deixada de lado.
 - memory_search.out.hits.explain: Pontuação bruta BM25 de palavras-chave (importance/recencyWeight/status voltam juntos no mesmo objeto).
 
 ### memory_find_similar
@@ -48,14 +52,15 @@
 
 ### memory_update
 
-- memory_update.description: Atualiza uma memória (content / importance / status / project / frase de objetivo do topic / keywords, ...). Valores de status: active / stale (finalizado: um todo concluído, um topic que atingiu seu objetivo -> stale significa done) / archived (excluído: entradas desatualizadas, inválidas, duplicadas ou substituídas).
+- memory_update.description: Atualiza uma memória (content / importance / status / project / frase de objetivo do topic / keywords, ...). Valores de status: active / stale (finalizado: um todo concluído, um topic que atingiu seu objetivo -> stale significa done) / archived (invalidado: entradas desatualizadas, inválidas, duplicadas ou substituídas — não entra em injeção nem em busca, mas o conteúdo é mantido; encontre-a com memory_search status:'all' e restaure voltando o status para active aqui).
 - memory_update.param.id: id da memória.
 - memory_update.param.content: Novo content (ao reescrever um topic: causa, percurso, desenvolvimento, resultado, <=180 palavras).
 - memory_update.param.status: Novo status.
-- memory_update.param.importance: Nova importância (qualquer número, sem limite superior; orientação suave 1-4: 4=linha vermelha fatal / saúde e segurança, 3=enfatizado pelo usuário / aplicável globalmente, 2=uma decisão do usuário ou uma conclusão abstrata, 1=trivialidade).
+- memory_update.param.importance: Nova importância (padrão 1 ou 2, em geral evite 3 e acima: 1=detalhes atômicos triviais, 2=decisão do usuário / conclusão abstrata ou conclusão genuinamente importante, 3=extremamente importante (segurança / privacidade / perda patrimonial / problema muito sério), 4=linha vermelha fatal / saúde e segurança; note que importance>=3 não entra em decaimento temporal, então uma marca inflada fica no topo para sempre).
 - memory_update.param.goal: Nova frase de objetivo (topic).
 - memory_update.param.project: Novo nome de projeto (project/fact/lesson/rules/topic); use "global" para informações aplicáveis globalmente; separe vários projetos por vírgula; uma string vazia limpa o campo (sem rótulo).
 - memory_update.param.keywords: Palavras-chave que você escolhe (corrija-as ou amplie-as sempre que notar que estão erradas; omitir o parâmetro ou passar um array vazio deixa as palavras-chave intactas). Um array JSON ou uma string separada por vírgulas funcionam.
+- memory_update.param.refuted_by: Opcional. Qual memória refutou/substituiu esta: passe o id dela (um id curto precisa casar com exatamente uma entrada, senão use o id completo de 36 caracteres). Passe junto ao arquivar uma entrada antiga para o histórico distinguir "refutada explicitamente" de "apenas sem uso"; uma string vazia limpa o campo.
 
 ### memory_project
 

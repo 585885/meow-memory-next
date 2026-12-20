@@ -25,20 +25,21 @@ The seven memory tools meow-memory-next registers, with every parameter and retu
 
 ## `memory_remember` — write
 
-`content` / `project` / `keywords` / `importance` are required; **a missing one raises its own error and asks you to fill it in**. Writes deduplicate and merge automatically and return a read-back confirmation (keywords, project).
+`content` / `project` / `importance` are required; **a missing one raises its own error and asks you to fill it in**. `keywords` is optional (auto-extracted bigrams from the body when omitted). Writes deduplicate and merge automatically and return a read-back confirmation (keywords, project).
 
 | Parameter | Type | Default | Notes |
 |---|---|---|---|
 | `content` | string | — | Required. The memory body |
 | `project` | string | — | Required. Project name; global information uses the global marker |
-| `keywords` | string[] | — | Required. Retrieval keywords (hits are keyword-based, not full-text) |
+| `keywords` | string[] \| string | — | Optional. Retrieval keywords (hits are keyword-based, not full-text); auto-extracted when omitted |
 | `importance` | integer | `1` | Required. Weight, participates in hit scoring |
 | `level` | enum | `fact` | One of `soul` / `user` / `project` / `fact` / `lesson` / `topic` / `rules` |
 | `subcategory` | enum | — | Only honoured when `level=project`: `overview` / `structure` / `decisions` / `quotes` / `ops` / `todo` |
 | `goal` | string | — | Goal sentence (used by the `topic` layer) |
 | `corrected` | boolean | `false` | Whether this is a correction-type memory |
+| `replaces` | string[] \| string | — | Optional. Which older entries (ids) this one replaces; after a successful write they are set to `archived` (invalidated from injection and search, content kept and restorable with `memory_update({status:'active'})`). Missing or ambiguous short ids are **never guessed** — they come back verbatim |
 
-**Returns**: `ok` / `id` / `level` / `merged` (whether it merged into an existing entry) / `keywords` / `project`.
+**Returns**: `ok` / `id` / `level` / `merged` (whether it merged into an existing entry) / `keywords` / `project` / `archived` (ids of older entries archived by this write) / `replacesMissing` (ids not found or ambiguous).
 
 > A missing `keywords` and a `keywords` that yields nothing after parsing return **different error messages** (issue #24).
 
@@ -98,7 +99,7 @@ Fetch one project's complete injection paragraph.
 |---|---|---|---|
 | `id` | string | Yes | Memory id |
 
-Returns that entry's complete metadata (keywords / status / importance / goal / timestamps and so on).
+Returns that entry's complete metadata (keywords / status / importance / goal / timestamps and so on; timestamps include `updated_at` last update and `last_verified_at` last verified).
 
 > Only a single `memory_read` records the "consulted" trace; a full `memory_project` panorama does not (the third dream round re-checks projects specifically).
 
@@ -115,8 +116,11 @@ Returns that entry's complete metadata (keywords / status / importance / goal / 
 | `goal` | string | Goal sentence |
 | `project` | string | Project attribution |
 | `keywords` | string[] | Manually correct keywords |
+| `refuted_by` | string | Which memory refuted/replaced this one (pass it when archiving an old entry; empty string clears it) |
 
-> `updated_at` (the memory timestamp) is refreshed by `memory_update` or by dream stamping; every displayed timestamp is `updated_at`.
+> Two timestamps are kept apart: `updated_at` (the memory timestamp = last update) only moves when **content** (body/title/goal/status) is rewritten — changing keywords, importance or attribution does not refresh it. `last_verified_at` (last verified) is written only by consolidation, meaning "as of that moment this entry was still correct"; it does not mean the content changed. Every displayed timestamp is `updated_at`, and ordering/decay never look at `last_verified_at`.
+>
+> `replaces` automatically writes the old entries' `refuted_by` when it archives them; when you only discover later that an old entry must go, pass `memory_update(refuted_by: <new entry id>)` to record the same causality. That way browsing history (`status:'all'`) can tell "explicitly refuted" apart from "just no longer used".
 
 ---
 

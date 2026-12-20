@@ -20,7 +20,7 @@ Memória entre sessões para o [DeepSeek Harness](https://github.com/deepseek-ai
 - **Ancoragem no projeto atual**: passar o parâmetro `project` ancora o projeto atual daquela sessão; sem ancoragem os acertos buscam só o global (conversa fiada do usuário não atrapalha).
 - **Projetado para cache**: a section estática `meow-memory-next:guide` é registrada uma vez no system prompt — texto constante, então não quebra o cache KV do provider.
 - **Reinjeção após compactação**: depois que a sessão é compactada, a rodada seguinte reinjeta automaticamente o snapshot de longo prazo + o panorama dos projetos consultados nesta sessão com `memory_project` + o texto das memórias que esta sessão escreveu/atualizou — a IA não perde a lembrança de repente.
-- **Três coisas além dos níveis**: a escrita deduplica e faz merge automaticamente; o timestamp exibido é sempre o `updated_at`; informação global usa a marca global (distinto de deixar o campo vazio).
+- **Três coisas além dos níveis**: a escrita deduplica e faz merge automaticamente; o timestamp exibido é sempre o `updated_at` (um `last_verified_at` separado guarda quando a consolidação reconferiu a entrada, sem afetar a ordenação); informação global usa a marca global (distinto de deixar o campo vazio).
 - **Dream por janela**: com a janela ociosa por ≥3 horas ela fica elegível, e o próprio agente principal dela consolida em rodadas (memórias atômicas / topic / resumo de projeto); a **supressão em horário de pico** (09:00–12:00 e 14:00–18:00 no `timeZone` configurado, padrão Asia/Shanghai — os picos de tarifa da API) impede o disparo. Digitar `/dream` consolida na hora, sob demanda.
 - **Remoção de ruído na busca**: portão de pontuação (`minScore 6` / 0,35 × primeiro / mínimo 3) + **BM25 com peso por campo** (keywords ×3, triggers/domain ×2, corpo ×1) + ordenação por pontuação; `memory_search` informa `dropped` para mostrar quanto ruído literal foi cortado.
 - **Camada subjetiva**: a entrada pode levar `stance` (como a IA entende o assunto), `affect` (emoção, `rótulo:intensidade`), `triggers` ("que perguntas devem me encontrar") e `domain` (tag controlada `prefixo:tema`) — a injeção mostra "meu entendimento" junto do fato.
@@ -28,7 +28,7 @@ Memória entre sessões para o [DeepSeek Harness](https://github.com/deepseek-ai
 - **Mais rápido**: as frequências de termos ficam em cache junto com a tokenização e o `df` conta só os termos da consulta — uma busca na biblioteca real (751 linhas ativas) caiu de 142ms para **28ms**, ~6ms no caminho de acerto por mensagem; 31 índices e checkpoint de WAL automático ao fim de cada dream.
 - **Poda automática ao fim de cada dream**: a manutenção roda no fim da consolidação — checkpoint de WAL (TRUNCATE), `dream_meta` truncado acima de 20.000 caracteres e o log de dream limitado às 200 entradas mais recentes. Tudo em try/catch: falha não lança erro nem invalida a consolidação.
 - **Reflexão**: depois de ≥7 passos de ferramenta seguidos dentro de uma mesma tarefa, o plugin pergunta ao modelo se há algo que valha memorizar desde a última consolidação. Se a última ferramenta for `memory_*`, considera que já houve memorização ativa e não reflete de novo.
-- **Portão de confiança de memória externa**: um `.meow-memory-next` trazido pelo workspace que não foi criado nesta máquina (ex.: repositório externo clonado) fica pausado por padrão — um aviso na primeira rodada, e `/meow-trust` reativa na hora; bibliotecas criadas localmente e workspaces abertos antes do upgrade são confiados automaticamente, sem nenhum atrito no uso normal.
+- **Portão de confiança de memória externa**: um `.meow-memory-next` trazido pelo workspace que não foi criado nesta máquina (ex.: repositório externo clonado) fica pausado por padrão — um aviso na primeira rodada, e o menu "…" da linha do workspace reativa na hora; bibliotecas criadas localmente e workspaces abertos antes do upgrade são confiados automaticamente, sem nenhum atrito no uso normal.
 - **UI do cliente**: o texto injetado é recolhido em uma barra, as rodadas de reflexão/dream em um card expansível, e a lista de sessões mostra ícones de estado do dream (🌙 consolidado / lua em respiração em andamento / lua cinza com barra pulado).
 - **Sem dependências de runtime instaladas separadamente**: `node:sqlite` + artefato esbuild (`lib/index.js`); o host DSH resolve os peers `schemastery` e `dsh-llm`. **Nenhum módulo nativo.**
 
@@ -119,8 +119,8 @@ Da 2ª mensagem em diante ..... "Memórias possivelmente relevantes, apenas para
 
 Janela ociosa ≥3h ............ dream por janela: 3 rodadas (a 3ª é o resumo de
 e fora do pico                  projeto) sobre as memórias criadas + extraídas
-                                nesta janela, congelando por updated_at no
-                                timestamp da última conversa
+                                nesta janela; as revisadas ganham last_verified_at
+                                = timestamp da última conversa
 ```
 
 Os rótulos acima são os do pacote de prompts em português; com `promptLang: 'zh'` eles aparecem em chinês e com `'en'` em inglês (por exemplo `===== LONG-TERM MEMORY =====`, `Possibly relevant memories, for reference only:`).
