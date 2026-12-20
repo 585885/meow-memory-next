@@ -9,7 +9,14 @@
  *   topic       — title 必填 + goal 目标句（切换判定参照系）。
  *
  * id = 时间前缀（base36 毫秒 + 随机后缀，36 字符）：id 排序即创建顺序。
- * updated_at = 记忆时间戳（最后更新时间：dream 封存或 memory_update 刷新；对外显示"记忆时间戳"）。
+ *
+ * 两个时间戳刻意分开（v0.34.0，用户拍板）：
+ *   updated_at       = 最后更新时间（内容被改写才算：正文/标题/目标句/状态；关键词、重要度、
+ *                      归属、子类、编辑史等检索辅助属性改了不推进）；
+ *   last_verified_at = 最后确认时间（整理复查时被检查过、认为仍然正确的时刻，由 dream 收尾写；
+ *                      null = 从没复查过）。它不说明内容变过，只说明"到那时候为止，它还是对的"。
+ * 对外展示的"记忆时间戳"= updated_at。
+ * refuted_by = 反向指针（v0.35.0）：这条被哪条（完整 id）推翻/取代；null = 从未被明确否决——
  * 驱动：node:sqlite（Node ≥22.5 内置，宿主 @deepseek-ai/dsh-storage-sqlite 同款）。
  */
 
@@ -147,8 +154,13 @@ export interface MemoryRow {
   source_session: string | null
   hit_count: number
   created_at: number
-  updated_at: number // 记忆时间戳 = 最后更新时间（dream 封存或 memory_update 刷新）
+  updated_at: number // 最后更新时间：内容被改写才前进（检索辅助属性不算）
+  last_verified_at: number | null // 最后确认时间：整理复查认为仍然正确；null=从未复查
   last_accessed_at: number | null
+  /** 反向指针（#140 报告人建议，v0.35.0）：这条被**哪条**推翻/取代了（存完整 id，多条逗号分隔）。
+   *  null = 从未被明确否决——用来区分「失效」与「从未被质疑」，检索层才不会把两者当同一件事。
+   *  写入：memory_remember(replaces) 归档旧条目时自动写；memory_update(refuted_by) 用于事后否决。 */
+  refuted_by: string | null
   /** 编辑史（建议三）：每次落库写入追加一条事件，分号分隔。格式
    *  `场景-动作-会话短id-turn(n)`（随手记，出处=第 n 轮）或
    *  `场景-动作-会话短id-turnRange(a,b)`（反思/整理，素材=a..b-1 轮，b=处理轮本身）。
@@ -168,6 +180,7 @@ export interface MemoryRow {
   domain: string | null
 }
 
+/** 字段补丁。注意：只有 content/title/goal/status 会让 updated_at 前进（见 update()）。 */
 export interface MemoryPatch {
   content?: string
   title?: string | null
@@ -186,6 +199,8 @@ export interface MemoryPatch {
   /** 数组进、JSON 字符串进库：调用方（tools/dream）按人类可读的数组写，序列化在这层收口。 */
   triggers?: string[]
   domain?: string | null
+  /** 反向指针：被哪条推翻（完整 id；'' = 清空）。不属于内容，不刷新 updated_at。 */
+  refuted_by?: string | null
 }
 
 /** 时间前缀 id：base36(毫秒,9位) + '-' + 26 位随机 = 36 字符，id 排序 ≈ 创建顺序。 */
@@ -220,7 +235,9 @@ const COMMON_COLS = `
   hit_count INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
+  last_verified_at INTEGER,
   last_accessed_at INTEGER,
+  refuted_by TEXT,
   editHistory_infoFrom TEXT,
   stance TEXT,
   affect TEXT,
@@ -355,23 +372,42 @@ export class MemoryDb {
         this.db.exec(`UPDATE ${level} SET updated_at = MAX(COALESCE(updated_at, 0), COALESCE(dream_at, 0)) WHERE dream_at IS NOT NULL`)
         this.db.exec(`ALTER TABLE ${level} DROP COLUMN dream_at`)
       }
-      if (level === 'project' && !cols.has('subcategory')) {
-        this.db.exec('ALTER TABLE project ADD COLUMN subcategory TEXT')
-      }
-      if (level === 'topic' && !cols.has('project')) {
-        this.db.exec('ALTER TABLE topic ADD COLUMN project TEXT')
-      }
+      // 时间戳规范化（#135）：历史上库里混进过文本时间戳。已知来源是上面那条
+      // dream_at 合并——SQLite 的类型序 TEXT > INTEGER，MAX() 遇到文本会把文本原样
+      // 写回 updated_at；另外外部导入/手工改库也可能带进来。文本时间戳会让
+      // new Date(x).toISOString() 抛 RangeError，把 dream 建消息整条链路带崩。
+      // 按 UTC（SQLite strftime 的默认口径，与插件写库一致）解析成毫秒；解析不了
+      // 的退回 created_at，再不行归 0（保持「有值且是数字」这一不变量）。
+      this.db.exec(
+        `UPDATE ${level} SET updated_at = CAST(strftime('%s', updated_at) AS INTEGER) * 1000
+         WHERE typeof(updated_at) = 'text' AND strftime('%s', updated_at) IS NOT NULL`,
+      )
+      this.db.exec(
+        `UPDATE ${level} SET updated_at = CASE WHEN typeof(created_at) = 'integer' THEN created_at ELSE 0 END
+         WHERE typeof(updated_at) = 'text'`,
+      )
+      if (level === 'project' && !cols.has('subcategory')) this.addColumn(level, 'subcategory', 'TEXT')
+      if (level === 'topic' && !cols.has('project')) this.addColumn(level, 'project', 'TEXT')
       // editHistory_infoFrom（建议三）：编辑史审计列，老库补列、存量行 null。
-      if (!cols.has('editHistory_infoFrom')) {
-        this.db.exec(`ALTER TABLE ${level} ADD COLUMN editHistory_infoFrom TEXT`)
-      }
+      if (!cols.has('editHistory_infoFrom')) this.addColumn(level, 'editHistory_infoFrom', 'TEXT')
+      // v0.34.0：新增「上次确认时间」（整理复查认为仍然正确的时刻），把旧口径里混在
+      // updated_at 里的「dream 封存时刻」拆出来。老库补列并按 updated_at 回填——旧
+      // updated_at 本就=内容改写∪整理封存取较新，回填后展示与 rules 复查过滤都不跳变；
+      // 此后 updated_at 只随内容改写前进，last_verified_at 只在整理复查时前进。
+      // 补列+回填在同一个写事务里做（见 migrateLastVerified）：要么全成、要么全不成，
+      // 绝不留下「列有了、数据没回填」的半截库。
+      if (!cols.has('last_verified_at')) this.migrateLastVerified(level)
+      // v0.35.0：反向指针列（#140 报告人建议）——「这条被哪条推翻」的因果链。
+      // 纯新增列、无回填（NULL = 从未被明确否决，这本身就是语义），ALTER 原子，无需事务。
+      if (!cols.has('refuted_by')) this.addColumn(level, 'refuted_by', 'TEXT')
+      // 与上游同走 addColumn：列已存在 / 另一实例抢先补上（duplicate column name）都视为成功。
       // v0.34.0 四列（立场/情绪/反向触发问句/领域）：老库补齐，存量行 stance/affect/domain 为 null、
       // triggers 取默认 '[]'——语义上「没标过」就是空，不需要回填。
-      if (!cols.has('stance')) this.db.exec(`ALTER TABLE ${level} ADD COLUMN stance TEXT`)
-      if (!cols.has('affect')) this.db.exec(`ALTER TABLE ${level} ADD COLUMN affect TEXT`)
+      if (!cols.has('stance')) this.addColumn(level, 'stance', 'TEXT')
+      if (!cols.has('affect')) this.addColumn(level, 'affect', 'TEXT')
       // SQLite 只允许 ADD COLUMN 带 NOT NULL 时同时给 DEFAULT —— 默认 '[]' 正是想要的空态。
-      if (!cols.has('triggers')) this.db.exec(`ALTER TABLE ${level} ADD COLUMN triggers TEXT NOT NULL DEFAULT '[]'`)
-      if (!cols.has('domain')) this.db.exec(`ALTER TABLE ${level} ADD COLUMN domain TEXT`)
+      if (!cols.has('triggers')) this.addColumn(level, 'triggers', "TEXT NOT NULL DEFAULT '[]'")
+      if (!cols.has('domain')) this.addColumn(level, 'domain', 'TEXT')
       // 旧 UUID（不以 9 位时间前缀开头）→ 按 created_at 重写 id
       const legacy = this.p(`SELECT id FROM ${level}`).all() as Array<{ id: string }>
       for (const { id } of legacy) {
@@ -392,7 +428,17 @@ export class MemoryDb {
       ['dream_group_idx', 'INTEGER'],
       ['dream_T', 'INTEGER'],
     ] as const) {
-      if (!wCols.has(col)) this.db.exec(`ALTER TABLE windows ADD COLUMN ${col} ${ddl}`)
+      if (!wCols.has(col)) this.addColumn('windows', col, ddl)
+    }
+    // 时间戳规范化（#135）：windows 的 last_event_time/last_dream_time 是 dream 的
+    // 时间来源 T，文本值会让 T 一路变成 NaN。口径同记忆表：先按 UTC 解析成毫秒，
+    // 解析不了的置 NULL（视为「没有记录」，比留个假值诚实，代码里本就按空值兜底）。
+    for (const col of ['last_event_time', 'last_dream_time'] as const) {
+      this.db.exec(
+        `UPDATE windows SET ${col} = CAST(strftime('%s', ${col}) AS INTEGER) * 1000
+         WHERE typeof(${col}) = 'text' AND strftime('%s', ${col}) IS NOT NULL`,
+      )
+      this.db.exec(`UPDATE windows SET ${col} = NULL WHERE typeof(${col}) = 'text'`)
     }
     if (wCols.has('dream_pending')) {
       this.db.exec(`UPDATE windows SET dream_owner = 'legacy-pending', dream_started_at = 0, dream_progress_at = 0, dream_group_idx = 0, dream_T = last_event_time WHERE dream_pending = 1 AND dream_owner IS NULL`)
@@ -408,7 +454,57 @@ export class MemoryDb {
       ['skip_inject', 'INTEGER NOT NULL DEFAULT 0'],
       ['skip_write', 'INTEGER NOT NULL DEFAULT 0'],
     ] as const) {
-      if (!sCols.has(col)) this.db.exec(`ALTER TABLE dream_skip ADD COLUMN ${col} ${ddl}`)
+      if (!sCols.has(col)) this.addColumn('dream_skip', col, ddl)
+    }
+  }
+
+  /** 幂等补列：列已存在 / 另一个实例抢先补上（"duplicate column name"）都视为成功。
+   *  多实例共享同一个 memory.db 是设计内场景，两实例同时打开老库时都会尝试补列——
+   *  这里绝不能因为对方先补上就把自己的库打开搞崩。其它错误（锁超时、磁盘满）照抛。 */
+  private addColumn(table: string, col: string, ddl: string): boolean {
+    try {
+      this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${ddl}`)
+      return true
+    } catch (e) {
+      const msg = String((e as Error)?.message ?? e)
+      if (/duplicate column name/i.test(msg)) return false
+      throw e
+    }
+  }
+
+  /** v0.34.0 迁移：补 last_verified_at 列 + 按 updated_at 回填（「上次确认」=旧口径的
+   *  最后更新时间）。三条安全约束：
+   *  ① 写事务里做（BEGIN IMMEDIATE 先拿写锁，锁内复查列是否存在）——并发的另一个实例
+   *     要么在我们之前整段提交（我们复查到列，跳过），要么在我们之后（它复查到列，跳过），
+   *     不会两边同时 ALTER；
+   *  ② 只填 NULL、不覆盖任何已有值，也不碰其它任何列（失败最坏结果是这列没有值=
+   *     "从未复查"，展示上少一行，不是数据损坏）；
+   *  ③ 提交前自检回填结果类型（必须是整型，脏 updated_at 已在前面被规范化），不对就
+   *     整体回滚并抛错——宁可这次开库失败，也不把坏值写进用户库。 */
+  private migrateLastVerified(level: Level): void {
+    this.p('BEGIN IMMEDIATE').run()
+    try {
+      const nowCols = new Set(
+        (this.p(`PRAGMA table_info(${level})`).all() as Array<{ name: string }>).map((c) => c.name),
+      )
+      if (!nowCols.has('last_verified_at')) {
+        this.db.exec(`ALTER TABLE ${level} ADD COLUMN last_verified_at INTEGER`)
+        // CAST 兜底：updated_at 理论上是整型，但外部导入/老版本可能留下 REAL 值（1234.5）；
+        // 直接赋值会写进 REAL，触发下面那条类型自检 → 整个开库失败。截断成毫秒整数即可。
+        this.db.exec(`UPDATE ${level} SET last_verified_at = CAST(updated_at AS INTEGER) WHERE last_verified_at IS NULL`)
+        const bad = this.p(
+          `SELECT COUNT(*) AS n FROM ${level} WHERE last_verified_at IS NOT NULL AND typeof(last_verified_at) != 'integer'`,
+        ).get() as { n: number }
+        if (bad.n > 0) throw new Error(`last_verified_at 回填出现非整型值（${bad.n} 行），已回滚`)
+      }
+      this.db.exec('COMMIT')
+    } catch (e) {
+      try {
+        this.db.exec('ROLLBACK') // 事务可能已被 SQLite 自行回滚，忽略二次异常
+      } catch {
+        /* no active transaction */
+      }
+      throw e
     }
   }
 
@@ -461,7 +557,9 @@ export class MemoryDb {
       hit_count: row.hit_count ?? 0,
       created_at: row.created_at ?? now,
       updated_at: row.updated_at ?? now,
+      last_verified_at: row.last_verified_at ?? null,
       last_accessed_at: row.last_accessed_at ?? null,
+      refuted_by: row.refuted_by ?? null,
       editHistory_infoFrom: row.editHistory_infoFrom ?? null,
       stance: row.stance ?? null,
       affect: row.affect ?? null,
@@ -471,12 +569,12 @@ export class MemoryDb {
     }
     this.db
       .prepare(
-        `INSERT INTO ${full.level} (id, title, content, importance, keywords, status, source_session, hit_count, created_at, updated_at, last_accessed_at, editHistory_infoFrom, stance, affect, triggers, domain
+        `INSERT INTO ${full.level} (id, title, content, importance, keywords, status, source_session, hit_count, created_at, updated_at, last_verified_at, last_accessed_at, refuted_by, editHistory_infoFrom, stance, affect, triggers, domain
           ${full.level === 'project' ? ', project, subcategory' : ''}
           ${full.level === 'fact' || full.level === 'lesson' || full.level === 'rules' ? ', project' : ''}
           ${full.level === 'lesson' ? ', corrected' : ''}
           ${full.level === 'topic' ? ', goal, project' : ''}
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
           ${full.level === 'project' ? ', ?, ?' : ''}
           ${full.level === 'fact' || full.level === 'lesson' || full.level === 'rules' ? ', ?' : ''}
           ${full.level === 'lesson' ? ', ?' : ''}
@@ -494,7 +592,9 @@ export class MemoryDb {
         full.hit_count,
         full.created_at,
         full.updated_at,
+        full.last_verified_at,
         full.last_accessed_at,
+        full.refuted_by,
         full.editHistory_infoFrom,
         full.stance,
         full.affect,
@@ -538,30 +638,37 @@ export class MemoryDb {
   update(level: Level, id: string, patch: MemoryPatch): boolean {
     const sets: string[] = []
     const args: unknown[] = []
-    const push = (col: string, val: unknown) => {
+    // 只有「内容」动了才推进 updated_at：正文、标题、目标句、状态。关键词/重要度/归属/
+    // 子类/corrected/editHistory 都是帮助检索或审计的辅助属性，改它们不等于这条记忆被
+    // 重新写过，不刷新时间戳（v0.34.0 用户拍板：改内容才算）。status 算内容——归档/
+    // 完结改变的是这条记忆的有效性（「已完成」列表也按它排序），不是检索辅助。
+    let contentChanged = false
+    const push = (col: string, val: unknown, content = false) => {
       sets.push(`${col} = ?`)
       args.push(val)
+      if (content) contentChanged = true
     }
-    if (patch.content !== undefined) push('content', patch.content)
-    if (patch.title !== undefined) push('title', patch.title)
+    if (patch.content !== undefined) push('content', patch.content, true)
+    if (patch.title !== undefined) push('title', patch.title, true)
     if (patch.importance !== undefined) push('importance', patch.importance)
     if (patch.keywords !== undefined) push('keywords', JSON.stringify(patch.keywords))
-    if (patch.status !== undefined) push('status', patch.status)
+    if (patch.status !== undefined) push('status', patch.status, true)
     if (patch.corrected !== undefined && level === 'lesson') push('corrected', patch.corrected)
     if (patch.project !== undefined && (level === 'project' || level === 'fact' || level === 'lesson' || level === 'rules')) {
       push('project', patch.project)
     }
     if (patch.subcategory !== undefined && level === 'project') push('subcategory', patch.subcategory)
-    if (patch.goal !== undefined && level === 'topic') push('goal', patch.goal)
+    if (patch.goal !== undefined && level === 'topic') push('goal', patch.goal, true)
     if (patch.editHistory !== undefined) push('editHistory_infoFrom', patch.editHistory)
     // 四列都在 COMMON_COLS 里、每层都有，不需要像 project/goal 那样按 level 判定。
     if (patch.stance !== undefined) push('stance', patch.stance)
     if (patch.affect !== undefined) push('affect', patch.affect)
     if (patch.triggers !== undefined) push('triggers', triggersToJson(patch.triggers))
     if (patch.domain !== undefined) push('domain', patch.domain)
+    if (patch.refuted_by !== undefined) push('refuted_by', patch.refuted_by) // 反向指针：不是内容
     if (patch.project !== undefined && level === 'topic') push('project', patch.project)
     if (sets.length === 0) return false
-    push('updated_at', Date.now()) // 记忆时间戳 = 最后更新时间（任何 update 都刷新）
+    if (contentChanged) push('updated_at', Date.now()) // 记忆时间戳=最后更新时间：只有内容改写才前进
     // 短 id = 模型截断输出（findById/update 共享的前缀匹配语义）。前缀 LIKE 可能命中
     // 多行——歧义更新会静默改掉一批无关注记（#23 复盘顺带加固）：先解析，唯一命中
     // 升级为全 id 精确更新（语义不变，不再走 LIKE），多行命中拒绝（warn 留痕），
@@ -877,6 +984,15 @@ export class MemoryDb {
     }
   }
 
+  /** 本库是否有活跃 dream 租约（任意窗口）。#139 关库前的保护判据：正在 dream 的
+   *  工作区不能因为「10 分钟没被碰」就被关掉（心跳/推进要靠它）。 */
+  hasActiveDreamLease(leaseMs: number, now = Date.now()): boolean {
+    const row = this.p(
+      'SELECT COUNT(*) AS n FROM windows WHERE dream_owner IS NOT NULL AND COALESCE(dream_progress_at, 0) > ?',
+    ).get(now - leaseMs) as { n: number }
+    return row.n > 0
+  }
+
   /** CAS 推进租约：group_idx +1 并刷新心跳。多实例同收 turn-stopping 时只有一个成功。 */
   advanceDreamLease(sessionId: string, fromIdx: number, leaseMs: number): boolean {
     const now = Date.now()
@@ -984,7 +1100,8 @@ export class MemoryDb {
     }>
   }
 
-  /** 本窗口建立的全部条目 id（dream 收尾：updated_at 批量写入用）。 */
+  /** 本窗口建立的全部条目 id（压缩重注入回放用；dream 复查范围见 dream.ts 的
+   *  reviewedTargets——那才是"这一轮实际看过哪些条目"）。 */
   idsBySession(sessionId: string): Array<{ level: Level; id: string }> {
     const out: Array<{ level: Level; id: string }> = []
     for (const level of LEVELS) {
@@ -994,12 +1111,13 @@ export class MemoryDb {
     return out
   }
 
-  /** 批量写记忆时间戳（dream 收尾：本窗口条目 updated_at = 窗口最后对话时间 T；
-   *   MAX 防止覆盖 T 之后的 memory_update 刷新）。 */
-  stampDream(sessionId: string, time: number): number {
+  /** 给一轮整理复查过的条目打「最后确认」时间（last_verified_at = 本轮窗口的最后对话
+   *  时间 T；MAX 防止覆盖 T 之后更晚的确认）。只动 last_verified_at，不碰 updated_at
+   *  ——"复查过"不等于"内容改过"。返回条目数。 */
+  stampVerified(targets: ReadonlyArray<{ level: Level; id: string }>, time: number): number {
     let n = 0
-    for (const { level, id } of this.idsBySession(sessionId)) {
-      n += this.p(`UPDATE ${level} SET updated_at = MAX(updated_at, ?) WHERE id = ?`).run(time, id).changes
+    for (const { level, id } of targets) {
+      n += this.p(`UPDATE ${level} SET last_verified_at = MAX(COALESCE(last_verified_at, 0), ?) WHERE id = ?`).run(time, id).changes
     }
     return n
   }
@@ -1027,7 +1145,9 @@ export class MemoryDb {
       hit_count: Number(r.hit_count ?? 0),
       created_at: Number(r.created_at),
       updated_at: Number(r.updated_at),
+      last_verified_at: r.last_verified_at == null ? null : Number(r.last_verified_at),
       last_accessed_at: r.last_accessed_at == null ? null : Number(r.last_accessed_at),
+      refuted_by: r.refuted_by == null ? null : String(r.refuted_by),
       editHistory_infoFrom: r.editHistory_infoFrom == null ? null : String(r.editHistory_infoFrom),
       stance: r.stance == null ? null : String(r.stance),
       affect: r.affect == null ? null : String(r.affect),
@@ -1040,27 +1160,80 @@ export class MemoryDb {
 
 // ── 按工作区缓存（插件无全局 cwd；DB 按会话 cwd 懒打开） ─────────────────────
 
-const dbCache = new Map<string, MemoryDb>()
+interface CachedDb { db: MemoryDb; lastUsed: number }
+const dbCache = new Map<string, CachedDb>()
+
+/** 缓存库空闲多久后关掉（#139：默认 10 分钟；调用方也可传别的 TTL）。 */
+export const DB_IDLE_TTL_MS = 10 * 60_000
 
 /** 取工作区 DB（缓存复用）。workspace = 项目根（cwd）。 */
 export function getDb(workspace: string, dir = '.meow-memory-next'): MemoryDb {
   const key = `${workspace}\u0000${dir}`
-  let db = dbCache.get(key)
-  if (!db) {
-    const path = memoryDbPath(workspace, dir)
-    // 信任门（#64）：memory.db 不存在 = 即将由本插件创建的空库。当时 .meow-memory-next
-    // 目录为空/不存在 → 登记为「本机创建」（信任）；目录已有预置文件（PROJECT.md /
-    // sessions/ / memory.db.bak 等）→ 不登记，保持未信任等 /meow-trust。
-    const creating = !existsSync(path)
-    db = new MemoryDb(path)
-    if (creating) registerCreatedWorkspace(workspace, dir)
-    dbCache.set(key, db)
+  const hit = dbCache.get(key)
+  if (hit !== undefined) {
+    hit.lastUsed = Date.now()
+    return hit.db
   }
+  const path = memoryDbPath(workspace, dir)
+  // 信任门（#64）：memory.db 不存在 = 即将由本插件创建的空库。当时 .meow-memory-next
+  // 目录为空/不存在 → 登记为「本机创建」（信任）；目录已有预置文件（PROJECT.md /
+  // sessions/ / memory.db.bak 等）→ 不登记，保持未信任等 /meow-trust。
+  const creating = !existsSync(path)
+  const db = new MemoryDb(path)
+  if (creating) registerCreatedWorkspace(workspace, dir)
+  dbCache.set(key, { db, lastUsed: Date.now() })
   return db
 }
 
+/**
+ * 一次性读：开 → 用 → 关，不进缓存（#139）。给「扫一遍历史工作区」的低频路径用
+ * （启动窗口索引恢复、dream 扫描、GUI 状态快照缓存未命中等）——这些路径不该让
+ * 每个历史工作区的库在 Windows 上常驻句柄（常驻句柄 = 项目文件夹删不掉/挪不动）。
+ * 只在库文件已存在时调用；不负责建库/信任登记。
+ */
+export function withTempDb<T>(workspace: string, dir: string, fn: (db: MemoryDb) => T): T {
+  const db = new MemoryDb(memoryDbPath(workspace, dir))
+  try {
+    return fn(db)
+  } finally {
+    try {
+      db.close()
+    } catch {
+      /* 关闭失败不阻塞调用方 */
+    }
+  }
+}
+
+/** 当前缓存里的库数量（诊断/测试用）。 */
+export function openDbCount(): number {
+  return dbCache.size
+}
+
+/**
+ * 关掉空闲超时的缓存库（#139）。判据三条同时满足才关：
+ * ① 距上次使用超过 ttlMs；② 该库里没有活跃 dream 租约（有租约的窗口可能正要收尾，
+ * 关掉会让心跳/推进落空）；③ 关闭本身不抛（抛了就当它还在，交给下一轮）。
+ * 返回关掉的库数。调用方应把它放进定时器里 try/catch 包住（定时器里未捕获异常会
+ * 把宿主进程带走）。
+ */
+export function sweepIdleDbs(ttlMs = DB_IDLE_TTL_MS, leaseMs = 0, now = Date.now()): number {
+  let closed = 0
+  for (const [key, entry] of [...dbCache]) {
+    if (now - entry.lastUsed <= ttlMs) continue
+    try {
+      if (leaseMs > 0 && entry.db.hasActiveDreamLease(leaseMs, now)) continue
+      entry.db.close()
+      dbCache.delete(key)
+      closed++
+    } catch {
+      /* 关闭失败：保留在缓存里，下一轮再试 */
+    }
+  }
+  return closed
+}
+
 export function closeAllDbs(): void {
-  for (const db of dbCache.values()) db.close()
+  for (const { db } of dbCache.values()) db.close()
   dbCache.clear()
 }
 

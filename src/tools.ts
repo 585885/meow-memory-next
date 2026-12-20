@@ -17,6 +17,7 @@ import { fillTemplate, keyedValue } from './prompt-loader.js'
 import { activeHomeDir, homeDirPresets, resolveHomeDir, switchHomeDir } from './home-dir.js'
 import { REFLECT_MARKER } from './reflect.js'
 import { DREAM_MARKER } from './dream.js'
+import { isMeowTaskMessage } from './source.js'
 
 /** tools.md 键值取用（prompt 文案外置 v0.19.0）：缺键时 keyedValue throw。 */
 const T = (key: string): string => keyedValue('tools', key)
@@ -214,20 +215,27 @@ let editDiagLogged = false
 //   场景-动作-会话短id-turnRange(a,b) —— 反思/整理：写入在第 b 轮，素材=第 a..b-1 轮
 //   （b=处理轮本身，含头不含尾；a=上次同类标记所在轮+1，无标记=1）
 // 场景由当前轮内的插件标记消息判定（[meow-memory-next-reflect] / [meow-memory-next-dream]；
-// steer 指令帧无 source 字段，按标记文本匹配）。都不匹配=jot。事件流经
+// 只认任务消息形态 = 无 form + 以标记开头，steer 指令帧无 source 字段也按开头文本认，
+// 快照正文引用标记不算——#146，与宿主端 isMeowTaskMessage 同口径）。都不匹配=jot。事件流经
 // sessionEventsForEdit 兼容读取（ownEvents() 优先，宿主差异见函数注释）。会话短 id=剥 "session-" 前缀取前 8 位（dream 日志
 // shortSessionId 同款惯例；uuid 首段纯十六进制，不会吃进分隔符）。每个事件自带头部
 // 会话 id——跨会话编辑同一条记忆时出处不指错日志。拿不到坐标（无会话）不追加、
 // 绝不影响写入；cap 10，出生事件永远保留。
 
-/** 会话日志事件的最小形状（只认 type/user 文本，其他事件原样跳过）。 */
-type EditEvent = { type?: string; data?: { content?: Array<{ type?: string; text?: string }> } }
+/** 会话日志事件的最小形状（只认 type/source/user 文本，其他事件原样跳过）。 */
+type EditEvent = { type?: string; data?: { source?: unknown; content?: Array<{ type?: string; text?: string }> } }
 
 /** user/message 事件的可见文本（steer 指令帧无 source，按标记文本判定）。 */
 function editUserTextOf(e: EditEvent): string {
   const content = e.data?.content
   if (!Array.isArray(content)) return ''
   return content.map((b) => (b?.type === 'text' && typeof b.text === 'string' ? b.text : '')).join(' ')
+}
+
+/** #146：事件是否为插件的整理任务消息——无 form、以标记开头（用户亲手发的、
+ *  快照/通知引用标记的都不算）。 */
+function isEditTaskEvent(e: EditEvent, marker: string): boolean {
+  return isMeowTaskMessage(e.data?.source, editUserTextOf(e), [marker])
 }
 
 /** 会话事件兼容读取（rc.2/rc.3 内核包实测）：0.2.x 移除了 events getter，rc.3 拍板的
@@ -294,9 +302,8 @@ function editContextOf(exec: ToolRunContext, workspace: string, dir: string): { 
   // 场景：当前轮（最后一个 turn/start 之后）内的插件标记消息（dream 多组 steer 同轮）
   let scenario: 'jot' | 'reflect' | 'dream' = 'jot'
   for (let i = turnStartIdx + 1; i < events.length; i++) {
-    const text = editUserTextOf(events[i])
-    if (text.includes(DREAM_MARKER)) { scenario = 'dream'; break }
-    if (text.includes(REFLECT_MARKER)) { scenario = 'reflect'; break }
+    if (isEditTaskEvent(events[i], DREAM_MARKER)) { scenario = 'dream'; break }
+    if (isEditTaskEvent(events[i], REFLECT_MARKER)) { scenario = 'reflect'; break }
   }
   // reflect/dream 场景：素材起点 = 上次同类标记所在轮 + 1（无标记=1；含头不含尾）
   let fromTurn: number | null = null
@@ -306,7 +313,7 @@ function editContextOf(exec: ToolRunContext, workspace: string, dir: string): { 
     let t = 0
     for (let i = 0; i < turnStartIdx; i++) {
       if (events[i]?.type === 'turn/start') { t++ }
-      else if (editUserTextOf(events[i]).includes(marker)) markerTurn = t
+      else if (isEditTaskEvent(events[i], marker)) markerTurn = t
     }
     fromTurn = markerTurn + 1
   }
@@ -381,6 +388,15 @@ function rememberTool(dir: string, privacy: boolean): ToolDefinition {
           type: 'string',
           description: '受控领域标签，前缀:主题，如 dsh:插件 / 游戏:拉格朗日 / 文档:签名 / QQ:桥接。用于先分域再打分，避免同词异义。',
         },
+        // #140：写入时顺手作废旧条目（「纠正只是又多了一条 active」的机制缺口）。
+        // 形状宽容同 keywords：数组或逗号串都收（模型常写逗号串）。
+        replaces: {
+          anyOf: [
+            { type: 'array', items: { type: 'string' } },
+            { type: 'string' },
+          ],
+          description: T('memory_remember.param.replaces'),
+        },
       },
     },
     output: {
@@ -395,22 +411,30 @@ function rememberTool(dir: string, privacy: boolean): ToolDefinition {
           merged: { type: 'boolean' },
           keywords: { type: 'array', items: { type: 'string' }, description: T('memory_remember.out.keywords') },
           project: { type: 'string', description: T('memory_remember.out.project') },
+          dfHint: { type: 'string', description: '高频词提醒（#126 写入侧）：关键词在活跃库中占比过高时的改词建议' },
+          archived: { type: 'array', items: { type: 'string' }, description: T('memory_remember.out.archived') },
+          replacesMissing: { type: 'array', items: { type: 'string' }, description: T('memory_remember.out.replacesMissing') },
         },
       },
       render: (_args, value) => {
-        const v = value as { level?: unknown; merged?: unknown; id?: unknown; keywords?: unknown; project?: unknown }
+        const v = value as { level?: unknown; merged?: unknown; id?: unknown; keywords?: unknown; project?: unknown; dfHint?: unknown; archived?: unknown; replacesMissing?: unknown }
         const kw = Array.isArray(v.keywords) && v.keywords.length > 0 ? `关键词：${v.keywords.join(' / ')}。` : ''
         const proj = typeof v.project === 'string' ? `项目：${v.project}。` : ''
+        const hint = typeof v.dfHint === 'string' ? ` ${v.dfHint}` : ''
+        const arch = Array.isArray(v.archived) && v.archived.length > 0 ? `已归档被取代的记忆：${v.archived.join(' / ')}。` : ''
+        const miss = Array.isArray(v.replacesMissing) && v.replacesMissing.length > 0
+          ? `这些 replaces id 没找到或命中多条（未归档，请用完整 id 重试）：${v.replacesMissing.join(' / ')}。`
+          : ''
         const head = v.merged ? '✅ 已合并到已有条目' : '✅ 记忆已写入'
         return [{
           type: 'text' as const,
-          text: `${head}（${String(v.level ?? 'fact')}${typeof v.id === 'string' ? `，id=${v.id}` : ''}）。${proj}${kw}无需重复调用本工具。`,
+          text: `${head}（${String(v.level ?? 'fact')}${typeof v.id === 'string' ? `，id=${v.id}` : ''}）。${proj}${kw}无需重复调用本工具。${hint}${arch}${miss}`,
         }]
       },
     },
     async execute(args: unknown, exec: ToolRunContext) {
       refuseOrThrow('write', exec)
-      const parsed = args as { content?: unknown; level?: unknown; project?: unknown; subcategory?: unknown; goal?: unknown; importance?: unknown; corrected?: unknown; keywords?: unknown; stance?: unknown; affect?: unknown; triggers?: unknown; domain?: unknown }
+      const parsed = args as { content?: unknown; level?: unknown; project?: unknown; subcategory?: unknown; goal?: unknown; importance?: unknown; corrected?: unknown; keywords?: unknown; stance?: unknown; affect?: unknown; triggers?: unknown; domain?: unknown; replaces?: unknown }
       const content = typeof parsed.content === 'string' ? parsed.content.trim() : ''
       // 四必填：缺失逐个报错并引导重填（用户拍板 2026-08-19）。
       if (content.length === 0) throw new Error(L('remember.error.content'))
@@ -467,6 +491,48 @@ function rememberTool(dir: string, privacy: boolean): ToolDefinition {
       // 被 dream/用户有意降档的条目，新内容合进去会继承隐藏状态、注入检索都不可见
       // （=新记忆被吞）；想复活归档条目走 memory_update 显式操作。
       const editCtx = editContextOf(exec, workspace, dir)
+      // #140（报告人建议一）：写入时顺手作废旧条目。「纠正只是又多了一条 active，旧条目
+      // 从未终止」的机制缺口不在状态本身（archived 就是失效，读层三处都只取 active），
+      // 而在没有任何动作在纠正时替 AI 归档旧条——全靠它记得再调一次 memory_update。
+      // replaces 把这一步并进写入：id 唯一命中 → 置 archived（走既有 update 审计链，
+      // 内容不删，memory_update({status:'active'}) 可恢复）；找不到/命中多条 → 不猜，
+      // 原名回执让模型用完整 id 重试。
+      const replacesRaw = normalizeKeywords(parsed.replaces)
+      // 反向指针（v0.35.0，#140）：归档旧条目时顺手记下「被哪条取代」——逗号分隔、去重、cap 20。
+      const appendRefuted = (prev: string | null, id: string): string => {
+        const list = (prev ?? '').split(',').map((s) => s.trim()).filter(Boolean)
+        if (!list.includes(id)) list.push(id)
+        return list.slice(-20).join(',')
+      }
+      const applyReplaces = (selfId: string): { archived: string[]; replacesMissing: string[] } => {
+        const archived: string[] = []
+        const replacesMissing: string[] = []
+        for (const token of replacesRaw) {
+          const matches = db.findByIdAll(token)
+          if (matches.length !== 1) {
+            replacesMissing.push(token) // 0 条=没找到；>1 条=短 id 歧义（#62/#123 不猜）
+            continue
+          }
+          const target = matches[0]
+          if (target.row.id === selfId) continue // 指向刚写入/刚合并的这条：无意义
+          if (target.row.status === 'archived') {
+            // 幂等：已是 archived，但若还没记反向指针就补上（只动 refuted_by，不碰内容/时间戳）
+            if (!(target.row.refuted_by ?? '').split(',').includes(selfId)) {
+              db.update(target.level, target.row.id, { refuted_by: appendRefuted(target.row.refuted_by, selfId) })
+            }
+            archived.push(target.row.id)
+            continue
+          }
+          const ok = db.update(target.level, target.row.id, {
+            status: 'archived',
+            refuted_by: appendRefuted(target.row.refuted_by, selfId),
+            ...(editCtx ? { editHistory: appendEditEvent(target.row.editHistory_infoFrom, editEventOf(editCtx, 'remember')) } : {}),
+          })
+          if (ok) archived.push(target.row.id)
+          else replacesMissing.push(token)
+        }
+        return { archived, replacesMissing }
+      }
       const existing = db.list(level, { status: 'active' })
       let merged: MemoryRow | undefined
       for (const r of existing) {
@@ -505,6 +571,7 @@ function rememberTool(dir: string, privacy: boolean): ToolDefinition {
           merged: true,
           keywords: after?.keywords ?? merged.keywords,
           ...(after?.project ? { project: after.project } : {}),
+          ...(replacesRaw.length > 0 ? applyReplaces(merged.id) : {}),
         }
       }
 
@@ -534,6 +601,7 @@ function rememberTool(dir: string, privacy: boolean): ToolDefinition {
         merged: false,
         keywords: row.keywords,
         ...(row.project ? { project: row.project } : {}),
+        ...(replacesRaw.length > 0 ? applyReplaces(row.id) : {}),
       }
     },
     presentCall(args: unknown): { card: 'generic'; title: string; kind: 'write' } {
@@ -587,6 +655,7 @@ function searchTool(dir: string): ToolDefinition {
                 project: { type: 'string', description: T('memory_search.out.hits.project') },
                 score: { type: 'number' },
                 updated_at: { type: 'number', description: T('memory_search.out.hits.updated_at') },
+                refuted_by: { type: 'string', description: T('memory_search.out.hits.refuted_by') },
                 explain: {
                   type: 'object',
                   additionalProperties: false,
@@ -604,7 +673,7 @@ function searchTool(dir: string): ToolDefinition {
         },
       },
       render: (_args, value) => {
-        const v = value as { note?: string; hits?: Array<{ id?: string; level?: string; content?: string; keywords?: unknown; project?: string | null; updated_at?: number | null; score?: number; explain?: { bm25?: number; importance?: number; recencyWeight?: number; status?: string } }> }
+        const v = value as { note?: string; hits?: Array<{ id?: string; level?: string; content?: string; keywords?: unknown; project?: string | null; updated_at?: number | null; refuted_by?: string; score?: number; explain?: { bm25?: number; importance?: number; recencyWeight?: number; status?: string } }> }
         const lines = [String(v.note ?? '')]
         for (const h of v.hits ?? []) {
           // 检索元数据视图：归属 + id + 相对时间 + 关键词（无关键词回退原文开头）；原文内容不显示。
@@ -613,7 +682,9 @@ function searchTool(dir: string): ToolDefinition {
           // 归属显示：'全局'=真全局；null=未标记（可能是数据 bug）；多值 join '/'（如 dsh/femo）。
           const proj = `${projectLabel(h.project)} : ${String(h.level ?? '')}`
           const rel = relativeTime(h.updated_at ?? null)
-          lines.push(`[${proj}] [${String(h.id ?? '')}] [${rel}] 关于：${about}`)
+          // 反向指针（v0.35.0）：归档条目被"明确否决过"时点出来，区别于"只是没人用"。
+          const ref = h.refuted_by ? `（已被 ${h.refuted_by} 取代）` : ''
+          lines.push(`[${proj}] [${String(h.id ?? '')}] [${rel}] 关于：${about}${ref}`)
           // explain=true（#51/#79）：分项得分追加一行。宿主把 render 产物作为工具结果
           // content 喂给模型（dsh-tools createSuccessResult）——只进结构化字段不渲染
           // 等于对模型不可见（#79 的报告即因此误判功能缺失）。
@@ -726,7 +797,8 @@ function searchTool(dir: string): ToolDefinition {
       // v0.34.0：改为按相关度降序（原来整表按 updated_at 升序重排，实测出现过
       // "最相关的 27.28 分排在最后一条"）。同分时按时间旧→新兜底，保持可复现。
       const reordered = [...hits].sort((a, b) => (b.score - a.score) || ((a.updated_at ?? 0) - (b.updated_at ?? 0)))
-      const BASE_NOTE = '如果冲突，以最新的为准。时间戳较旧的条目可作为事情发展过程的参考。如果你确实需要更多细节，可以直接去聊天记录里搜索相关关键词。'
+      // MERGE-NOTE: BASE_NOTE 取上游 #140 新版冲突判断式；排序保留本地按 score 降序（同分旧→新）。
+      const BASE_NOTE = '如果两条冲突：先判断哪条已过时（时间只作参考，别默认新的就对）；判断不了就把两条都摆出来问用户。时间戳较旧的条目可作为事情发展过程的参考。如果你确实需要更多细节，可以直接去聊天记录里搜索相关关键词。'
       // 零命中 + 未显式传 level（#79 顺带）：默认范围不含 soul/user（它们每会话首轮
       // 全量注入、不参与关键词检索）——现场极易误判成"库是空的"，补一句排查指引。
       const explicitLevels = typeof parsed.level === 'string' && parsed.level.trim().length > 0
@@ -750,6 +822,7 @@ function searchTool(dir: string): ToolDefinition {
             project: row?.project ?? '',
             score: Math.round(h.score * 100) / 100,
             updated_at: h.updated_at ?? 0,
+            ...(row?.refuted_by ? { refuted_by: row.refuted_by } : {}), // 反向指针（v0.35.0）
             // 可解释检索（#51）：explain=true 时附分项得分。状态过滤是检索前的二值
             // 过滤、不进打分——这里补 status 字段让分解完整。
             ...(explain
@@ -917,11 +990,13 @@ function readTool(dir: string): ToolDefinition {
           corrected: { type: 'boolean' },
           created_at: { type: 'number' },
           updated_at: { type: 'number' },
+          last_verified_at: { type: 'number' },
+          refuted_by: { type: 'string' },
           editHistory_infoFrom: { type: 'string' },
         },
       },
       render: (_args, value) => {
-        const v = value as { found?: boolean; ambiguous?: Array<{ id?: string; level?: string; title?: string }>; level?: unknown; title?: unknown; content?: unknown; status?: unknown; project?: unknown; goal?: unknown; editHistory_infoFrom?: unknown }
+        const v = value as { found?: boolean; ambiguous?: Array<{ id?: string; level?: string; title?: string }>; level?: unknown; title?: unknown; content?: unknown; status?: unknown; project?: unknown; goal?: unknown; refuted_by?: unknown; editHistory_infoFrom?: unknown }
         const hint = '如果你确实需要更多细节，可以直接去聊天记录里搜索相关关键词。'
         if (!v.found) return [{ type: 'text' as const, text: `未找到该记忆。${hint}` }]
         if (Array.isArray(v.ambiguous) && v.ambiguous.length > 0) {
@@ -932,6 +1007,7 @@ function readTool(dir: string): ToolDefinition {
         const parts = [`[${String(v.level ?? '')}] ${String(v.title ?? '')}（${String(v.status ?? '')}）`]
         if (v.project) parts.push(`项目：${String(v.project)}`)
         if (v.goal) parts.push(`目标：${String(v.goal)}`)
+        if (typeof v.refuted_by === 'string' && v.refuted_by.length > 0) parts.push(`已被取代：${v.refuted_by}`)
         if (typeof v.editHistory_infoFrom === 'string' && v.editHistory_infoFrom.length > 0) parts.push(`editHistory: ${v.editHistory_infoFrom}`)
         parts.push(String(v.content ?? ''))
         parts.push(hint)
@@ -974,6 +1050,8 @@ function readTool(dir: string): ToolDefinition {
         corrected: row.corrected === 1,
         created_at: row.created_at,
         updated_at: row.updated_at,
+        ...(row.last_verified_at ? { last_verified_at: row.last_verified_at } : {}),
+        ...(row.refuted_by ? { refuted_by: row.refuted_by } : {}),
         ...(row.editHistory_infoFrom ? { editHistory_infoFrom: row.editHistory_infoFrom } : {}),
       }
     },
@@ -1017,6 +1095,7 @@ function updateTool(dir: string, privacy: boolean): ToolDefinition {
           description: '重写 3-5 条「什么样的提问该命中我」的反向问句；传空数组表示清空。',
         },
         domain: { type: 'string', description: '改写受控领域标签（前缀:主题）；传空串表示撤销。' },
+        refuted_by: { type: 'string', description: T('memory_update.param.refuted_by') },
       },
     },
     output: {
@@ -1041,7 +1120,7 @@ function updateTool(dir: string, privacy: boolean): ToolDefinition {
     },
     async execute(args: unknown, exec: ToolRunContext) {
       refuseOrThrow('write', exec)
-      const parsed = args as { id?: unknown; content?: unknown; status?: unknown; importance?: unknown; goal?: unknown; project?: unknown; keywords?: unknown; stance?: unknown; affect?: unknown; triggers?: unknown; domain?: unknown }
+      const parsed = args as { id?: unknown; content?: unknown; status?: unknown; importance?: unknown; goal?: unknown; project?: unknown; keywords?: unknown; stance?: unknown; affect?: unknown; triggers?: unknown; domain?: unknown; refuted_by?: unknown }
       const id = typeof parsed.id === 'string' ? parsed.id.trim() : ''
       if (!id) throw new Error('memory_update: id 不能为空')
       const workspace = workspaceOf(exec)
@@ -1093,6 +1172,21 @@ function updateTool(dir: string, privacy: boolean): ToolDefinition {
         else if (/^[\p{L}\p{N}_-]+:.+$/u.test(d)) patch.domain = d
         else rejected.push(`domain「${d}」不是 前缀:主题 形态`)
       }
+      // 反向指针（v0.35.0，#140）：事后否决时用 refuted_by 指向"取代/推翻它的那条"。
+      // 空串 = 清空（解除否决）；短 id 必须唯一命中，歧义不猜（#62/#123 同款纪律）。
+      if (typeof parsed.refuted_by === 'string') {
+        const raw = parsed.refuted_by.trim()
+        if (raw === '') {
+          patch.refuted_by = null
+        } else {
+          const target = db.findByIdAll(raw)
+          if (target.length !== 1) {
+            throw new Error(`memory_update: refuted_by "${raw}" ${target.length === 0 ? '没有匹配的记忆' : `命中 ${target.length} 条（歧义）`}，请用完整 id 指向取代它的那条记忆`)
+          }
+          if (target[0].row.id === found.row.id) throw new Error('memory_update: refuted_by 不能指向自己')
+          patch.refuted_by = target[0].row.id // 存完整 id，读的时候不用再解前缀
+        }
+      }
       // editHistory（建议三）：patch 非空才追加事件；动作=status 变更（archive/stale）
       // 或字段 patch（update），由 patch 内容判定；空 patch（"不更新"语义）无事件。
       const editCtx = editContextOf(exec, workspace, dir)
@@ -1100,7 +1194,8 @@ function updateTool(dir: string, privacy: boolean): ToolDefinition {
         const action = patch.status === 'archived' ? 'archive' : patch.status === 'stale' ? 'stale' : 'update'
         patch.editHistory = appendEditEvent(found.row.editHistory_infoFrom, editEventOf(editCtx, action))
       }
-      // 记忆时间戳 = 最后更新时间：db.update 内部自动刷新 updated_at（任何 update 都刷新）。
+      // 记忆时间戳 = 最后更新时间：db.update 内部只在**内容**（正文/标题/目标句/状态）
+      // 变了才刷新 updated_at；只改关键词/重要度/归属等检索属性不刷新（v0.34.0 用户拍板）。
       // patch 为空（如只想传 keywords:[] 表达"不更新"）→ 视为调用成功、无字段变化。
       // v0.34.0：patch 为空不再当成成功。老版本这里返回 ok:true 而实际零变更，
       // 是「改了两遍都改不进去、工具却说成功了」的根因（元首实测踩过）。

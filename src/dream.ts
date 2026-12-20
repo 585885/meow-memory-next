@@ -11,9 +11,10 @@
  *   （本窗口涉及具体项目时追加：调 memory_project 复查并精简成新的项目长期记忆，
  *   被取代的旧条目归档）；轮数动态，消息显示"第 N/M 组"；③ 记忆范围=本窗口
  *   建立的 ∪ 本窗口提取过的（sessions/<id>.json 的 injected+searched）；④ 条目展示
- *   绝对时间戳（最后更新时间）；组内排序 project → level → 创建时间不变。
- * - T = dream 开始前窗口最后一轮正常对话时间（先记死）；收尾时该窗口所有条目
- *   updated_at = T（"记忆时间戳"=最后更新时间），windows 表 last_dream_time = T。
+ *   两个时间戳（最后更新/上次确认）；组内排序 project → level → 创建时间不变。
+ * - T = dream 开始前窗口最后一轮正常对话时间（先记死）；收尾时把**本轮实际复查过的
+ *   条目**的 last_verified_at 写成 T（"上次确认"=整理复查认为仍然正确），updated_at
+ *   不再被 dream 碰（v0.34.0：它只随内容改写前进），windows 表 last_dream_time = 收尾时刻。
  * - 判定：窗口最后事件时间 > 24h 前 且 > 上次 dream 时间 → 需要 dream。
  * - 触发（用户拍板 2026-08-19）：窗口空闲 ≥ idleMinutes（默认 3 小时）即允许触发，
  *   替代原夜间窗口（00:00–07:00）；但当前时间处于峰时抑制时段（北京时间
@@ -34,7 +35,7 @@ import type { ToolDefinition, ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { appendFileSync, existsSync, readdirSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { getDb, projectList, type Level, type MemoryRow } from './db.js'
+import { getDb, projectList, withTempDb, type Level, type MemoryRow } from './db.js'
 import { decompressAllFrames } from './migrate-v0.js'
 import { fillTemplate, keyedValue, resolveSlotText } from './prompt-loader.js'
 import { readSeen, readWritten } from './inject.js'
@@ -184,9 +185,14 @@ function lessonsInScope(atomic: MemoryRow[]): LessonHint[] {
     }))
 }
 
-/** 绝对时间戳（UTC 分钟级，与封存时间戳一致）。 */
-function formatTime(t: number): string {
-  return new Date(t).toISOString().slice(0, 16).replace('T', ' ')
+/** 绝对时间戳（UTC 分钟级，与封存时间戳一致）。
+ *  #135：只收 number。库里一旦混进非数字时间戳（旧 dream_at 合并 / 外部导入），
+ *  new Date(文本).toISOString() 抛 RangeError 会把整个 dream start 带崩并泄漏租约——
+ *  这里一律降级为占位符「—」：宁可提示里少一行时间，也不让链路抛。 */
+function formatTime(t: unknown): string {
+  if (typeof t !== 'number' || !Number.isFinite(t)) return '—'
+  const d = new Date(t)
+  return Number.isNaN(d.getTime()) ? '—' : d.toISOString().slice(0, 16).replace('T', ' ')
 }
 
 /** 按 project 分组（组内 project→level→创建时间；"全局"/未标记归无项目段放最后；多值（逗号分隔）归第一个项目段）。 */
@@ -216,10 +222,12 @@ function groupByProject(rows: MemoryRow[]): DreamGroup[] {
  *  第 2 轮=topic 记忆**默认触发**（用户拍板 2026-08-19：空也发——AI 回顾对话历史，
  *  可能有新 topic 要创建）；第 3 轮=项目总结（用户拍板 2026-08-22，本窗口涉及具体项目
  *  时追加——调 memory_project 复查并精简成新的项目长期记忆，被取代的旧条目归档）。
- *  rules 防 churn（测评 2026-08-25）：updated_at 距今超 rulesReviewDays 天的稳定
+ *  rules 防 churn（测评 2026-08-25）：**内容**超过 rulesReviewDays 天没改过的稳定
  *  准则不进第 1 轮清单（0=不过滤）——每轮重审是低价值劳动且易诱发无意义 update；
  *  全局高 importance rules 每会话首轮都在注入，真矛盾会被当场 update、updated_at
- *  刷新后自动回到审查队列。 */
+ *  刷新后自动回到审查队列。
+ *  v0.34.0 起用 updated_at（只随内容改写前进）判"稳定"是对的；刻意**不用**
+ *  last_verified_at——dream 自己每轮都在刷它，拿它当判据等于永远不触发，churn 防线失效。 */
 export function collectDreamRounds(
   db: ReturnType<typeof getDb>,
   sessionId: string,
@@ -271,15 +279,18 @@ export function collectDreamRounds(
   return rounds
 }
 
-/** 单条目展示行（原文视图）：元数据头 + 完整 id + 绝对时间戳 + 关键词行。
- *  关键词标签文案由调用方传入（labels.md：dream.row.keywordsLabel / dream.row.none）。 */
-function formatRow(r: MemoryRow, kwLabel: string, noneLabel: string): string {
+/** 单条目展示行（原文视图）：元数据头 + 完整 id + 两个时间戳 + 关键词行。
+ *  「最后更新」=内容最后一次被改写；「上次确认」=上一次整理复查认为仍然正确。
+ *  文案由调用方传入（labels.md：dream.row.*）。 */
+function formatRow(r: MemoryRow, kwLabel: string, noneLabel: string, lbl: (key: string, params?: Record<string, string>) => string): string {
   const head = r.content.replace(/\s+/g, ' ').trim()
   const meta = [r.level]
   if (r.level === 'project' && r.subcategory) meta.push(r.subcategory)
   if (r.title) meta.push(`《${r.title}》`)
   if (r.status !== 'active') meta.push(r.status)
-  meta.push(`${r.id} ${formatTime(r.updated_at)}`) // 完整 id + 绝对时间戳（最后更新时间）
+  const times = [r.id, lbl('dream.row.updated', { time: formatTime(r.updated_at) })]
+  if (r.last_verified_at) times.push(lbl('dream.row.verified', { time: formatTime(r.last_verified_at) }))
+  meta.push(times.join(' '))
   // 关键词行：AI 要核查/重写关键词（判断 6），必须先把现有关键词给它看。
   const kw = (r.keywords ?? []).filter((k) => typeof k === 'string' && k.length > 0)
   const kwLine = kw.length > 0 ? kw.join(', ') : noneLabel
@@ -347,7 +358,7 @@ export function buildDreamMessage(
     const groupsText = round.groups
       .map((g) => {
         const name = g.name === '' ? lbl('dream.groupUnlabeled') : g.name
-        return `${lbl('dream.groupHeader', { name })}\n${g.rows.map((r) => formatRow(r, kwLabel, noneLabel)).join('\n')}`
+        return `${lbl('dream.groupHeader', { name })}\n${g.rows.map((r) => formatRow(r, kwLabel, noneLabel, lbl)).join('\n')}`
       })
       .join('\n\n')
     // 列表块：有组 = 空行+组文本（组间空行）；空轮（topic 默认触发）= 换行+提示（对应指导 2）。
@@ -370,9 +381,9 @@ interface DreamLease {
   T: number
 }
 
-/** 租约超时：心跳按「组」刷新，LEASE 必须 > 单组最长处理时间。 */
-const DREAM_LEASE_MS = 30 * 60_000
-export { DREAM_LEASE_MS }
+/** 租约超时：心跳按「组」刷新，LEASE 必须 > 单组最长处理时间。
+ *  #139：index.ts 的空闲库回收也按它判断「库里是否有活跃 dream」，故导出。 */
+export const DREAM_LEASE_MS = 30 * 60_000
 
 /** dream 连续失败上限（issue #36）：失败（turn error / 零进展中断）只释放重试，
  *  连续达上限才封存止损并 warn——既不让一次故障静默吞掉整窗记忆（旧 bug），
@@ -553,15 +564,32 @@ export function startWindowDream(ctx: Context, agent: { session?: { header?: { i
   // claimDream 的 INSERT OR IGNORE 会给新窗口行造出 last_event_time=0 哨兵，这里兜底 0
   const T = win && win.last_event_time > 0 ? win.last_event_time : Date.now()
   if (!db.claimDream(sessionId, newDreamOwner(), T, DREAM_LEASE_MS)) return false // 别处活跃租约未过期
-  // 轮次计划快照（#69）：group_idx 是纯位置下标，advance 每轮重算 collectDreamRounds
-  // 会让「整理中新建的记忆」改变 rounds 长度/顺序——索引漂移 = 重复 topic、跳过 atomic。
-  // 快照后每条目标条目恰好被访问一次；整理中新建的记忆留给下一次 dream。
-  db.setDreamMeta(`dreamplan:${sessionId}`, JSON.stringify(rounds))
-  onDreamState?.(sessionId, 'dreaming')
-  const msg = buildDreamMessage(db, sessionId, T, rounds, 0)
-  if (!sendMemoryTurn(agent, msg, workspace, dir, `dream start sid=${shortSessionId(sessionId)}`)) {
-    // 没送达：释放租约让下个周期自然重试，不把窗口卡在"进行中"。
-    db.releaseDream(sessionId)
+  // #135：claim 之后到投递成功之间，每一步都可能抛——脏时间戳让 buildDreamMessage 抛
+  // RangeError、库瞬时锁错、宿主 agent API 抛。此前异常直接冒出去，releaseDream 永远
+  // 不执行 → 租约留在库里，此后所有 /dream 都回「已有任务在进行中」，重启也不解。
+  // 现在整段兜住：异常一律释放租约，让下个周期干净重来。
+  try {
+    // 轮次计划快照（#69）：group_idx 是纯位置下标，advance 每轮重算 collectDreamRounds
+    // 会让「整理中新建的记忆」改变 rounds 长度/顺序——索引漂移 = 重复 topic、跳过 atomic。
+    // 快照后每条目标条目恰好被访问一次；整理中新建的记忆留给下一次 dream。
+    db.setDreamMeta(`dreamplan:${sessionId}`, JSON.stringify(rounds))
+    onDreamState?.(sessionId, 'dreaming')
+    const msg = buildDreamMessage(db, sessionId, T, rounds, 0)
+    if (!sendMemoryTurn(agent, msg, workspace, dir, `dream start sid=${shortSessionId(sessionId)}`)) {
+      // 没送达：释放租约让下个周期自然重试，不把窗口卡在"进行中"。
+      db.releaseDream(sessionId)
+      return false
+    }
+  } catch (error: unknown) {
+    try {
+      db.releaseDream(sessionId)
+    } catch {
+      // 释放本身也失败：租约仍会按 DREAM_LEASE_MS 过期自愈，不再抛第二层
+    }
+    const text = error instanceof Error ? error.message : String(error)
+    dreamLog(workspace, dir, `dream start failed sid=${shortSessionId(sessionId)} err=${text}`)
+    console.warn(`[meow-memory-next] dream start failed, lease released (${text})`)
+    onDreamState?.(sessionId, 'active') // 已广播 dreaming：回落到真实态（本窗口没有在跑的任务）
     return false
   }
   armDreamHeartbeat(sessionId, workspace, dir) // 轮内心跳：单组 >30min 不再被判死收尾
@@ -608,10 +636,25 @@ export function advanceDream(agent: unknown, dir = '.meow-memory-next', onDreamS
     // CAS 推进：多实例同收 turn-stopping 时只有一个成功，其余跳过
     if (db.advanceDreamLease(sessionId, lease.group_idx, DREAM_LEASE_MS)) {
       armDreamHeartbeat(sessionId, ws, dir) // 热重载后新模块实例没有旧心跳：推进时补挂（幂等）
-      const msg = buildDreamMessage(db, sessionId, lease.T, rounds, nextIdx)
       const tag = `dream group ${nextIdx + 1}/${rounds.length}`
-      // 后续组用 steer（非 followup）：连在 dream 自己的 turn 里，多组不分轮
-      if (safeSteer(agent, msg, ws, dir, tag)) dreamLog(ws, dir, `${tag} steered`)
+      try {
+        const msg = buildDreamMessage(db, sessionId, lease.T, rounds, nextIdx)
+        // 后续组用 steer（非 followup）：连在 dream 自己的 turn 里，多组不分轮
+        if (safeSteer(agent, msg, ws, dir, tag)) dreamLog(ws, dir, `${tag} steered`)
+      } catch (error: unknown) {
+        // #135 同源：建消息抛（脏时间戳等）→ 释放租约、停心跳，别把窗口卡在「进行中」。
+        // 下一个周期从第 0 组重排重来；坏数据本身在 MemoryDb.upgrade() 里已规范化。
+        stopDreamHeartbeat(sessionId)
+        try {
+          db.releaseDream(sessionId)
+        } catch {
+          // 租约过期自愈兜底
+        }
+        const text = error instanceof Error ? error.message : String(error)
+        dreamLog(ws, dir, `${tag} build-failed sid=${shortSessionId(sessionId)} err=${text}`)
+        console.warn(`[meow-memory-next] ${tag}: build message failed, lease released (${text})`)
+        onDreamState?.(sessionId, 'active')
+      }
     }
     return
   }
@@ -685,19 +728,52 @@ export function reconcileEvolveRound(db: ReturnType<typeof getDb>, round: DreamR
   return { written, rejected, kept }
 }
 
-/** 收尾：封存全部条目（updated_at=T）+ 清租约 + 记 last_dream_time。失败不阻塞（日志兜底）。 */
+
+// MERGE-NOTE: 本地 reconcileEvolveRound 整段保留；以下 reviewedTargets + finalizeDream 注释取上游 v0.37.0（两者不是同一函数，finalizeDream 用上游新版）。
+/** 本轮实际复查过的条目 = start 时快照的轮次计划里、**已经发出去的轮次**的条目清单。
+ *  收尾时用它打「上次确认」时间戳：AI 在那一轮里真的见过这些条目、有义务检查并改正。
+ *  project-summary 轮没有条目清单（AI 自己去调 memory_project），故不在此列——那轮
+ *  改过的条目会因为内容改写自动拿到新的 updated_at，不需要"确认"来背书。
+ *  快照缺失（升级瞬间在途 / meta 丢失）退回「本窗口建立的条目」，与旧版口径一致。 */
+function reviewedTargets(db: ReturnType<typeof getDb>, sessionId: string, groupsCount: number): Array<{ level: Level; id: string }> {
+  const raw = db.getDreamMeta(`dreamplan:${sessionId}`)
+  if (raw === undefined) return db.idsBySession(sessionId)
+  try {
+    const rounds = JSON.parse(raw) as DreamRound[]
+    const sent = rounds.slice(0, Math.max(1, groupsCount))
+    const seen = new Set<string>()
+    const out: Array<{ level: Level; id: string }> = []
+    for (const round of sent) {
+      for (const g of round.groups ?? []) {
+        for (const r of g.rows ?? []) {
+          if (typeof r?.id !== 'string' || typeof r?.level !== 'string' || seen.has(r.id)) continue
+          seen.add(r.id)
+          out.push({ level: r.level, id: r.id })
+        }
+      }
+    }
+    return out.length > 0 ? out : db.idsBySession(sessionId)
+  } catch {
+    return db.idsBySession(sessionId)
+  }
+}
+
+/** 收尾：正常跑完（done）才给本轮复查过的条目打「上次确认」时间戳，然后清租约 + 记
+ *  last_dream_time。用户中止（aborted）不算复查完成，不盖章——宁可让它们下次重新
+ *  被复查，也不要声称"检查过、认为是对的"。失败不阻塞（日志兜底）。
+ *  注意 updated_at 不再被 dream 碰——它只随内容改写前进。 */
 function finalizeDream(db: ReturnType<typeof getDb>, sessionId: string, workspace: string, dir: string, T: number, reason: 'done' | 'aborted', groupsCount: number, onDreamState?: DreamStateCallback): void {
   stopDreamHeartbeat(sessionId) // 租约即清，心跳立刻退役（不等下一个 60s tick 自愈）
   try {
-    const stamped = db.stampDream(sessionId, T)
+    const verified = reason === 'done' ? db.stampVerified(reviewedTargets(db, sessionId, groupsCount), T) : 0
     db.finishDream(sessionId, Date.now())
     db.logDream(
-      `window dream ${reason}: ${shortSessionId(sessionId)} groups=${groupsCount} stamped=${stamped} T=${new Date(T).toISOString()}`,
+      `window dream ${reason}: ${shortSessionId(sessionId)} groups=${groupsCount} verified=${verified} T=${new Date(T).toISOString()}`,
       // #108：changes 落真实计数（此前两处调用硬编码 {before:undefined,after:undefined}
-      // → JSON {}，查库的人会误读成"什么都没改"）。stamped=本轮封存/完结条目数。
-      { stamped, groups: groupsCount },
+      // → JSON {}，查库的人会误读成"什么都没改"）。verified=本轮打上「上次确认」的条目数。
+      { verified, groups: groupsCount },
     )
-    dreamLog(workspace, dir, `dream ${reason} session=${shortSessionId(sessionId)} groups=${groupsCount} stamped=${stamped}`)
+    dreamLog(workspace, dir, `dream ${reason} session=${shortSessionId(sessionId)} groups=${groupsCount} verified=${verified}`)
     onDreamState?.(sessionId, 'dreamed')
   } catch (e) {
     dreamLog(workspace, dir, `dream ${reason} finish error: ${String(e)}`)
@@ -758,7 +834,7 @@ export function dreamTool(ctx: Context, dir = '.meow-memory-next', onDreamState?
       // 工作区停用（#28 硬开关）：手动触发也不放行（写了也进不去，白烧 token）。
       if (workspaceDisabled?.(workspace) === true) return { ok: false, note: '该工作区已停用记忆（disabledWorkspaces 名单）：dream 不可用。' }
       // 外部记忆库信任门（#64）：预置库未信任不整理（不读不写）。
-      if (memoryUntrusted?.(workspace) === true) return { ok: false, note: '此工作区自带未信任的外部记忆库（.meow-memory-next 非本机创建）：dream 不可用。确认这是自己的项目，请让用户执行 /meow-trust。' }
+      if (memoryUntrusted?.(workspace) === true) return { ok: false, note: '此工作区自带未信任的外部记忆库（.meow-memory-next 非本机创建）：dream 不可用。确认这是自己的项目，请让用户点工作区行的「…」菜单 →「信任此工作区的记忆库」。' }
       const rrd = typeof rulesReviewDays === 'function' ? rulesReviewDays() : rulesReviewDays
       // evolve 双模式同 rulesReviewDays（活配置）：注册期可传 thunk，每次手动触发现读现用。
       const evo = typeof evolve === 'function' ? (evolve as () => unknown)() : evolve
@@ -827,7 +903,7 @@ export function dreamCommandDefinition(ctx: Context, dir = '.meow-memory-next', 
       }
       // 外部记忆库信任门（#64）：预置库未信任不整理（不读不写）。
       if (memoryUntrusted?.(workspace) === true) {
-        return { kind: 'error', text: '此工作区自带未信任的外部记忆库（.meow-memory-next 非本机创建）：/dream 不可用。确认这是自己的项目，请先执行 /meow-trust。' }
+        return { kind: 'error', text: '此工作区自带未信任的外部记忆库（.meow-memory-next 非本机创建）：/dream 不可用。确认这是自己的项目，请先点工作区行的「…」菜单 →「信任此工作区的记忆库」。' }
       }
       const rrd = typeof rulesReviewDays === 'function' ? rulesReviewDays() : rulesReviewDays
       const evo = typeof evolve === 'function' ? (evolve as () => unknown)() : evolve
@@ -842,14 +918,14 @@ export function dreamCommandDefinition(ctx: Context, dir = '.meow-memory-next', 
 }
 
 /** 补收尾被打断的 dream（start 过但没 done：进程重启/热重载/跨进程打断）。
- *  有进展（group_idx>0，前序组成果已落库）：照旧视为已完成——封存该窗口条目 +
- *  清 pending + 记 last_dream_time——不再重复 start。
+ *  有进展（group_idx>0，前序组成果已落库）：照旧收尾——清 pending + 记 last_dream_time
+ *  ——不再重复 start；**但不写「上次确认」**：中断的轮没跑完，不能声称条目被检查过。
  *  零进展（group_idx=0，一组都没推进——#36 的装配失败轮即此）：封存会让整窗记忆
  *  静默消失且永不重试。改为记失败计数后释放（下个检查周期自动重试；重试对新写入
  *  条目幂等——dedup 合并兜底）；连续失败达 DREAM_MAX_ATTEMPTS 才封存止损（warn
  *  留痕，不再无声）。
- *  @returns 封存（stamped）的条目数（释放路径返回 0；调用方如需区分「封存」与
- *  「释放」，看 windows.last_dream_time 是否被置上）。 */
+ *  @returns 恒为 0（历史返回值是"打上确认的条目数"；现在中断收尾不再盖章。调用方如需
+ *  区分「封存」与「释放」，看 windows.last_dream_time 是否被置上）。 */
 export function recoverInterruptedDream(db: ReturnType<typeof getDb>, sessionId: string, workspace: string, dir = '.meow-memory-next'): number {
   const lease = db.getDreamLease(sessionId)
   const w = db.getWindow(sessionId)
@@ -865,14 +941,14 @@ export function recoverInterruptedDream(db: ReturnType<typeof getDb>, sessionId:
     dreamLog(workspace, dir, `dream recovered zero-progress session=${shortSessionId(sessionId)} fails=${fails} -> sealed (cap reached)`)
     console.warn(`[meow-memory-next] dream 连续失败 ${fails} 次后中断（窗口 ${shortSessionId(sessionId)}），按封存收尾不再自动重试；该窗口正常对话产生新活动后可重新自动整理，或手动 /dream`)
   }
-  const stamped = db.stampDream(sessionId, T)
+  // 中断/失败收尾 ≠ 复查完成：不写「上次确认」，让这些条目下次整理继续被复查。
   db.finishDream(sessionId, Date.now())
   db.logDream(
-    `window dream recovered (interrupted): ${shortSessionId(sessionId)} stamped=${stamped} T=${new Date(T).toISOString()}`,
-    { stamped }, // #108：changes 落真实计数，不再硬编码空对象
+    `window dream recovered (interrupted): ${shortSessionId(sessionId)} T=${new Date(T).toISOString()}`,
+    { verified: 0 }, // 中断收尾没跑完，没有条目可以声称"检查过、还是对的"
   )
-  dreamLog(workspace, dir, `dream recovered session=${shortSessionId(sessionId)} stamped=${stamped}`)
-  return stamped
+  dreamLog(workspace, dir, `dream recovered session=${shortSessionId(sessionId)} no-verified (review not completed)`)
+  return 0
 }
 
 /** dream 轮以 turn/end error 收尾的即时处理（issue #36 建议二；session/event 订阅侧调用）。
@@ -890,15 +966,36 @@ export function handleMemoryTurnFailure(db: ReturnType<typeof getDb>, sessionId:
   if (lease === null) return 'none'
   const fails = db.recordDreamFailure(sessionId, lease.T)
   if (fails >= DREAM_MAX_ATTEMPTS) {
-    const stamped = db.stampDream(sessionId, lease.T)
+    // 失败封存 ≠ 复查完成：不写「上次确认」，只清租约、记 last_dream_time 止损。
     db.finishDream(sessionId, Date.now())
-    dreamLog(workspace, dir, `dream turn-failed cap sid=${shortSessionId(sessionId)} fails=${fails} -> sealed (stamped=${stamped})`)
+    dreamLog(workspace, dir, `dream turn-failed cap sid=${shortSessionId(sessionId)} fails=${fails} -> sealed (review not completed, no verified stamp)`)
     console.warn(`[meow-memory-next] dream 轮连续失败 ${fails} 次（窗口 ${shortSessionId(sessionId)}），已封存不再自动重试；详见 dream-debug.log`)
     return 'sealed'
   }
   db.releaseDream(sessionId)
   dreamLog(workspace, dir, `dream turn-failed sid=${shortSessionId(sessionId)} fails=${fails}/${DREAM_MAX_ATTEMPTS} -> released (retry next sweep)`)
   return 'released'
+}
+
+/** #148：整理轮的工具被宿主环境在**执行前**整批拒绝（auto-review 审查器自身超窗）→ 不计数，
+ *  直接封存。与 handleMemoryTurnFailure 的区别：那边「失败计数 + 释放、下个周期重试」
+ *  假设故障可能瞬态；这里是确定性的（主上下文不变，审查请求必然再越窗），每次重试都是
+ *  整轮空转（报告人现场：3 组 × 30 步 ≈ 10 分钟、99 次调用零执行）。封存 = finishDream
+ *  落 last_dream_time：6h 冷却，且窗口要有新活动才会再考虑整理。封存 ≠ 复查完成：不写
+ *  「上次确认」。
+ *  @returns 'sealed'（已封存）/ 'none'（无租约：reflect 轮或已收尾，不动）。 */
+export function sealDreamForHostRejection(db: ReturnType<typeof getDb>, sessionId: string, workspace: string, dir = '.meow-memory-next'): 'sealed' | 'none' {
+  stopDreamHeartbeat(sessionId) // 租约即清，心跳立刻退役
+  const lease = db.getDreamLease(sessionId)
+  if (lease === null) return 'none'
+  const groups = lease.group_idx + 1
+  db.finishDream(sessionId, Date.now())
+  db.logDream(
+    `window dream host-rejected (auto-review overflow): ${shortSessionId(sessionId)} groups=${groups} verified=0 T=${new Date(lease.T).toISOString()}`,
+    { verified: 0, groups },
+  )
+  dreamLog(workspace, dir, `dream host-reject sid=${shortSessionId(sessionId)} group=${groups} -> sealed (tools rejected before execution; review not completed, no verified stamp) (#148)`)
+  return 'sealed'
 }
 
 // ── 定时器 ──────────────────────────────────────────────────────────────────
@@ -915,7 +1012,7 @@ export interface DreamConfig {
   suppressLeadMinutes: number
   /** 抑制时段按此时区计算（默认 Asia/Shanghai——用户系统是美区时间，系统时区会算错）。 */
   timeZone: string
-  /** rules 防 churn：updated_at 距今超该天数的稳定准则不进 dream 第 1 轮清单（0=不过滤，默认 2）。 */
+  /** rules 防 churn：内容超过该天数没改过的稳定准则不进 dream 第 1 轮清单（0=不过滤，默认 2）。 */
   rulesReviewDays: number
   /** 进化轮（0.34.0）：是否把 pending 技能候选写成 skill 文件、每轮最多几个、写到哪个根。
    *  字段可选——index.ts 的 zod schema 补上之前这里是 undefined，resolveEvolveConfig 回落
@@ -1186,7 +1283,11 @@ export async function resumeAndDream(ctx: Context, sessionId: string, workspace:
 
 /** dream 自动扫描单轮（scheduleDream 定时驱动；导出供测试直调）。
  *  峰时抑制/全局检查门在 scheduleDream 里，这里只做窗口遍历与启动。
- *  每轮最多 start 一个窗口（start 成功即返回，剩余下周期继续——清积压限速）。 */
+ *  每轮最多 start 一个窗口（start 成功即返回，剩余下周期继续——清积压限速）。
+ *  #139：按工作区分组、每组的读判定走 withTempDb（读完即关）——扫描不该让每个历史
+ *  工作区的记忆库常驻句柄（Windows 上常驻句柄 = 项目文件夹删不掉/挪不动）。真正要
+ *  起 dream 时 startWindowDream 内部会走 getDb 建常驻句柄（dream 期间需要一个活的
+ *  连接给心跳/推进用），那是必要占用。 */
 export function dreamSweepOnce(ctx: Context, cfg: DreamConfig, dir: string, windowIndex: Map<string, string>, onDreamState?: DreamStateCallback, workspaceDisabled?: (ws: string) => boolean, evolve?: unknown): void {
   // 进化轮配置：外部传进来的优先（可以是 thunk = 活配置，设置页改完下个周期生效），
   // 没传才退回 cfg.evolve（index.ts 老调用方式下是 undefined → 走默认值）。
@@ -1209,11 +1310,41 @@ export function dreamSweepOnce(ctx: Context, cfg: DreamConfig, dir: string, wind
   } catch {
     /* workspaceRegistry 不可用：不做归档过滤 */
   }
+  const byWorkspace = new Map<string, string[]>()
   for (const [sessionId, workspace] of windowIndex) {
     if (archived.has(sessionId)) continue // 已归档 = 当不存在
     if (workspaceDisabled?.(workspace) === true) continue // 工作区停用（#28）：连库都不开
     if (autoDreamSkipWindows.has(sessionId)) continue // 子代理/不可恢复窗口：进程级缓存命中，连 agent 都不取
-    const db = getDb(workspace, dir)
+    const list = byWorkspace.get(workspace)
+    if (list === undefined) byWorkspace.set(workspace, [sessionId])
+    else list.push(sessionId)
+  }
+  for (const [workspace, sessionIds] of byWorkspace) {
+    let started = false
+    try {
+      withTempDb(workspace, dir, (db) => {
+        started = sweepWorkspaceSessions(ctx, cfg, db, workspace, sessionIds, dir, onDreamState, evo)
+      })
+    } catch {
+      continue // 该工作区库不可用（被占用/损坏）：跳过，下轮再试
+    }
+    if (started) return // 一轮一个窗口
+  }
+}
+
+/** 单工作区的窗口遍历（dreamSweepOnce 的执行体）；返回是否已启动一次 dream。 */
+function sweepWorkspaceSessions(
+  ctx: Context,
+  cfg: DreamConfig,
+  db: ReturnType<typeof getDb>,
+  workspace: string,
+  sessionIds: readonly string[],
+  dir: string,
+  onDreamState?: DreamStateCallback,
+  evolve?: unknown,
+): boolean {
+  // MERGE-NOTE: #139 把遍历拆到 sweepWorkspaceSessions 后，本地 evo 需显式透传进来供 startWindowDream 使用。
+  for (const sessionId of sessionIds) {
     // 用户跳过（v0.16.0 侧边栏菜单 toggle）：本窗口不自动 dream。
     // 只挡自动触发——/dream 命令与 memory_dream 工具（手动=明确意愿）不受限；
     // 租约过期补收尾也不受影响（清理语义，防僵尸租约堵死后续手动触发）。
@@ -1259,9 +1390,10 @@ export function dreamSweepOnce(ctx: Context, cfg: DreamConfig, dir: string, wind
       dreamLog(workspace, dir, `check skip-subagent sid=${shortSessionId(sessionId)}`)
       continue
     }
-    const started = startWindowDream(ctx, agent as never, workspace, dir, onDreamState, cfg.rulesReviewDays, evo)
-    if (started) return // 一轮一个窗口
+    // MERGE-NOTE: 上游 v0.37.0 改为直接 return true；本地多传 evo（进化轮配置），两者融合。
+    if (startWindowDream(ctx, agent as never, workspace, dir, onDreamState, cfg.rulesReviewDays, evolve)) return true
   }
+  return false
 }
 
 /** dream 检查单 tick（scheduleDream 的定时体；导出供测试直调）。

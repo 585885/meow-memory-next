@@ -1,5 +1,161 @@
 # Changelog
 
+## v0.37.0-next.1 (2026-12-20)
+
+### 同步上游 v0.37.0（从 fork 基线 v0.33.6 起，跨 v0.33.7 → v0.37.0）
+
+- **并入上游全部修复与特性**：#135 租约泄漏、#137 包内文档、#138 整理轮步数上限误熔断（真用户插话解除插件轮身份）、#139 历史工作区库句柄常驻、#140 replaces + 标识符命中 + 时间戳语义拆分（`last_verified_at`）+ 衰减权重换轨（内容年龄 75% / 使用年龄 25%）+ 冲突判断式、#141 工具撞名 fail-soft、#142 整理任务同模型思考档位、#144 折叠视图 observer 降噪、#145 子代理未空闲时反思记欠账 `reflectDeferred`、#146 整理任务消息判定收口、#148 审查器超窗止损、#149 `reflectTurns` 上限 500、v0.37.0 信任入口迁到工作区「…」菜单（`/meow-trust` 下线）。
+- **并入上游新增文件**：`src/client-fold-observer.ts`、`src/client-trust-menu.ts`、`tests/client-trust-menu.mjs`、`tests/react-stub.mjs`、`tests/readme-links.mjs`（三方合并脚本把「上游新增文件」跳过、未写进 out/，本次手动补入并按本地名归一）。
+- **新增本地化扩展（上游没有、fork 保留）**：`#138` 的「真用户插话」判定从 `src?.kind === 'user'` 扩为 `isUserFacingMessage(data)`——QQ 桥接来源 `plugin:dsh-qq-bridge`（排除 `[QQ 出站被拒]` 回注）同样算真用户插话，解除插件轮身份、清步数与熔断闩。不扩展的话，QQ 消息插进反思/dream 轮时本轮仍按整理轮计步（2026-12-20 09:37 实测 `dream step-cap steer sid=97a116e3 step=31`，正常轮被塞「立即收尾」）。
+- **本地保留项全部在位**：QQ 桥接来源触发注入（`USER_MESSAGE_SOURCE_KINDS` / `isUserSourceKind` / `isUserFacingMessage` / `isUserFacingEvent`）、主观层字段 `stance`/`affect`/`triggers`/`domain`（含 `memory_update` 的 `refuted_by` 与主观层并集）、技能候选与 dream 第 4 组 evolve（`reconcileEvolveRound`、`dreamSweepOnce(..., evolve)` 经 `sweepWorkspaceSessions` 透传）、本地检索的字段加权分词与缓存、本地中文文档四份、`scripts/diag-dream.mjs` 的 next 目录名与上游「工作区路径不写死」合并。
+- **检索准入门槛修复（本地回归）**：fork 首版之后工作区里有一批未提交的 `bm25.ts` 改写把上游 #126 规则 D（有 keywords 的条目按「命中的不同关键词个数」计门槛）退回成旧的 token 计数 + `strongSingle`，导致纯中文关键词被正文子串蹭中（上游 #140 回归用例失败）。本次恢复规则 D，并保留 #140 的标识符强信号 `identifierInQuery`（型号7 / X7 放行，纯数字 7 与纯中文仍拦）；本地字段加权与按版本缓存优化不动。
+- **测试同步**：`test.mjs` 取上游 #126 规则 D 更新后的 fixture（`importance boosts score` / `coverage favors focused entry` 加第二关键词；`#122 2 字关键词全词命中保留` 改为 `#126 2 字关键词单点完整命中转为拦截`），保留本地 QQ 用例 15 条与上游迁移安全段。
+- **验证**：`node build.mjs` 成功（lib/index.js 320,371 字节 / lib/client.js 169,429 字节）；`node test.mjs` **897 passed / 0 failed**；`scripts/check-lang.mjs` 三语对齐；`tests/trust.mjs` 27 过、`config-volatile` 11 过、`client-i18n` 69 过、`settings-page` 71 过、`client-trust-menu` 15 过、`readme-links` 73 过、`client-multiview` 42 项全过、`client-fold` / `client-delegate-notice` / `client-delegate-vanish` 全过、`client-dream-icon` 32 过、`client-dream-skip` 31 过；`tests/build-host-peers.mjs` 通过。
+
+## v0.34.2 (2026-12-20)
+
+### QQ 桥接来源也触发记忆注入（QQ 发来的任务不再被当成插件通知）
+
+- **根因**：`preStepInject` 等 6 处只认 `source.kind === 'user'` 为“真实用户消息”；QQ 桥接（dsh-qq-bridge）注入的入站消息 source 是 `{ kind: 'plugin:dsh-qq-bridge' }`，被当成插件通知整轮放行——首轮长期记忆快照、关键词命中链路、压缩重注入、欢迎引导全部不触发（DSH 界面消息不受影响）。
+- **修法**：新增 `USER_MESSAGE_SOURCE_KINDS = ['user', 'plugin:dsh-qq-bridge']`、`isUserSourceKind`、`isUserFacingMessage`（对 QQ 桥接再排除文本以 `[QQ 出站被拒]` 开头的出站回注；兼容旧版 `{ kind: 'plugin', plugin: 'qq-bridge' }`）、`isUserFacingEvent`；替换 `isMemoryTaskTurn` 的 continue、`session/event` 的插件轮判定、`preStepInject` 的 userMsgs 过滤 / priorUser 统计 / welcome guide lastUser / 命中链路 lastUser 共 6 处。其它插件来源（meow-memory-next 自身的 dream/reflect、team-orchestrator relay/notice、system-one notice、runtime-context 等）仍不算用户消息。
+- **测试**：`test.mjs` 新增 15 条 QQ 用例（判定函数单测、QQ 首轮快照、第二轮命中链路、出站回注/团队 relay 不触发、恢复会话跳过首轮、QQ 引用 dream marker 不误判整理轮）；全套 737 passed / 0 failed。
+- **实测**：构建后热重载，`qq_bridge_simulate` 模拟一条真实 QQ 入站 → 调试日志 `pre-step first … priorUser=108 userMsgs=1`、`hit-chain … hit=yes`，会话日志出现 `plugin:meow-memory-next` 的 `hit` 快照，长期记忆注入块随 QQ 消息进入上下文。
+
+## v0.37.0 (2026-12-20)
+
+### 新增：外部记忆库的信任入口迁到工作区行「…」菜单（#64）
+
+- 此前的恢复入口是斜杠命令 `/meow-trust`——它常驻在输入框的 `/` 菜单里，绝大多数用户一辈子用不到一次。现在迁到左侧工作区行的「…」菜单（那里全是工作区级动作，语义最贴），斜杠命令整个下线，不留冗余。
+- 菜单项按当前状态现查：未信任 →「信任此工作区的记忆库」，点击即写注册表并弹提示；已信任 →「记忆库已信任 ✓」（不可点）；信任门未启用或拿不到工作区路径 → 不出现。信任仍是活检查：点完下一轮即恢复注入 / 检索 / 整理，无需重启。
+- 菜单走宿主官方菜单服务：旧版宿主没有这个服务时静默不注册，插件其余功能照常。
+- 随入口迁移同步：`memory_*` 工具被信任门拦下时的拒绝文案、`/dream` 命令与 `memory_dream` 工具的提示、首轮外部记忆库说明（三语）、README 与文档，一律改为指向菜单入口。
+
+### 修复：流式输出时折叠视图不再强制布局、不再整流扫描（#144 后一半）
+
+- 问题（报告人 trace）：流式输出时折叠视图的 `apply()` 一处就占了 Bottom-up 的 77.8%——`Recalculate style` 与 `Layout` 都挂在它开头那次 `scrollHeight` 读上，另有 8.6% 花在 `querySelectorAll` 整流扫描。
+- 根因是两条触发路径都在空转：① **渲染路径**——dock 的 `useLayoutEffect` 没有依赖数组，流式期间每个 delta 都在 React 提交阶段同步跑一次 `apply()`，这时宿主刚改完 DOM，开头一读 `scrollHeight` 就把整个会话的样式与布局就地强制算一遍；② **observer 路径**——80ms 防抖对任何 DOM 变动都全量重放，普通行的文本变动、新挂的普通行都算。
+- 修法（#109 滚动兜底的两次 `scrollHeight` 读原样不动，滚动行为不变）：渲染路径先比对折叠相关状态（折叠组 / 注入 / turn / 展开集合 / 整理打点），与上次应用一致就不重放；observer 路径先做相关性判断，只有可能让折叠过期的 DOM 变动才重放——折叠组 / 注入 / 整理打点的行被重建、横条还没落地的轮次挂了行、会话流容器或 turn 导航框被重建、插件自己插的横条被整段重建带走。判定过程出错一律按「相关」处理（宁多重放，不会漏）。
+- 行为差异：有展开的卡片时不做省略（卡片是原始行的克隆，要跟着行内容走）；只改 DOM、不改状态的变动若恰好与一次渲染同时发生，现在由 80ms 防抖路径处理，而不是同步处理。
+- 回归测试 14 项；多视图、虚拟滚动、dream 分段、两代导航框等既有用例全部照常通过。
+
+### 兼容性
+
+- 不改库结构、不改检索排序、不改注入内容；已有配置不受影响。
+- `/meow-trust` 命令不再存在，改用工作区行「…」菜单；本机正常使用的库本来就会自动信任，不受信任门影响。
+
+## v0.36.0 (2026-12-20)
+
+### 修复：五个现场报告 + 一处 0.3.0 宿主适配
+
+- **快照正文引用标记，不再把普通主轮误判成反思轮（#146）**：五处宿主侧判定此前都是 `includes(标记)` 全文匹配——记忆库里只要有一条正文提到 `[meow-memory-next-reflect]`，被注入后整轮都算反思轮：自动反思被跳过、主轮按记忆任务轮处理（吃整理轮的步数上限）、`memory_*` 工具写编辑史时出处记错。现在统一成一个判定：**不是用户亲手发的 + 不是快照/通知形态 + 标记出现在开头**才算整理任务消息；真正的反思/梦境指令恒以标记开头，不受影响。
+- **auto-review 审查器超窗时 dream 首次命中即止损（#148）**：长会话上宿主的自动审查会在**执行前**拒绝所有工具（审查器自己先 `CONTEXT_WINDOW_EXCEEDED`），此前 dream 轮把步数上限（30+6）烧完还会推进下一组（报告人实测 99 次调用零执行、空转约 10 分钟）。现在整理轮里第一次出现这类拒绝就封存租约、还原主模型、中止本轮，不推进下一组（`dream-debug.log` 有 `host-reject` 行）。普通轮和用户已接手的轮不受影响；审查器的其它失败（可能是瞬态）不止损。
+- **自动反思等子代理结束再做（#145）**：`subagent` / `subagent_fork` 工具立即返回、主轮先结束，此前只要达标就马上排反思轮——和还在后台工作的子代理交错，而且只看到半截任务（报告人 5 天 17 次自动反思有 10 次如此）。现在主轮结束时子代理树还有没结算的成员就先不排，记一笔欠账；之后任一主轮结束时树已空，立即补做（不用重新凑满 `reflectTurns`）。欠账最多拖 30 分钟，仍忙则照付；补做轮里 AI 已主动用过 `memory_*` 工具则视作已还。读不到 `subagents` 服务的旧宿主走旧逻辑。
+- **`reflectTurns` 上限 50 → 500（#149）**：现场开发环境一个任务动辄上百次工具调用，上限卡得太死；只放宽可配范围，默认值 7 不变。
+- **会话列表图标不再陪聊天区重排（#144，前一半）**：dream 图标的 observer 盯着整个页面，流式输出时聊天区每次 DOM 变动都触发「全量扫会话行 + 逐行翻 React fiber」（报告人 trace：占流式段 renderer CPU 22%）。现在只响应会话列表子树内的变动。折叠视图那半（`scrollHeight` 强制布局）没动，等新 trace 再定。
+- **0.3.0 宿主：隐藏导航条 memory 轮刻度不再静默失效**：rc.4 的 turn 导航框不再带插件用来定位的内联变量，反思/梦境轮的刻度会重新露出来；刻度还改成了虚拟列表，照旧办法藏父节点会把整条导航藏掉。按 rc.4 装机包的真实结构补了新路径（给刻度按钮自身 `visibility:hidden`，不动布局），旧宿主路径原样保留。
+
+### 兼容性
+
+- 不改库结构、不改检索排序、不改注入内容；`reflectTurns` 只是上限放开，已有配置不受影响。
+- 子代理会话照旧不注入、不反思、不梦境（本次只改主会话反思的时机，反思次数只会持平或变少）。
+
+## v0.35.0 (2026-12-13)
+
+### 新增：`refuted_by` 反向指针——让「被否决」和「只是没人用」在检索层可区分（#140 报告人建议）
+
+- 问题（#140）：`archived` = 失效，但一条被新结论推翻的旧条目归档后，在检索层和"从来没被质疑、只是没人再用的旧条目"长得一模一样——只能靠时间戳猜谁对，而时间不等于对。
+- 做法：新列 `refuted_by TEXT`（这条被**哪条**推翻/取代，存完整 id、多条逗号分隔；`null` = 从未被明确否决）。
+  - `memory_remember(replaces)` 归档旧条目时**自动**写旧条目的 `refuted_by = 新条目 id`（AI 零额外动作）；已经归档的条目不覆盖已有指针，只补记。
+  - `memory_update` 新增可选参数 `refuted_by`：事后才发现旧条目要不得时，指向取代它的那条（短 id 须唯一命中；找不到/歧义/指向自己都报错不猜；空串 = 清空、解除否决）。
+  - 读路径：`memory_read` 返回并渲染「已被取代：<id>」；`memory_search` 在 `status:'all'` 的历史视图里标注「（已被 <id> 取代）」。
+- 老库迁移：纯新增列、无回填（NULL 本身就是「从未被否决」这个语义），`ALTER` 原子，无需事务。
+- 不改排序、不改注入：只解决"历史里看得出因果"，谁排前面仍按 v0.34.0 的口径。
+
+## v0.34.0 (2026-12-13)
+
+### 两个时间戳分开：`updated_at`=最后更新时间，`last_verified_at`=上次确认（#140 后续，用户拍板）
+
+- 问题：`updated_at` 一直混着两个语义——内容被改写，以及 dream 收尾「封存」整窗条目（v0.7.0 把 `dream_at` 并进 `updated_at` 之后）。于是**内容一字没改的错条目，只要它所属窗口又被整理一次，`updated_at` 就往前跳**；而排序、展示、衰减都读这个值，等于整理在替旧条目"刷新"。
+- 决策（用户拍板）：加一列，语义是「在这个时间戳，它被认为是对的」= 复查认可时间；`updated_at` 回归「最后更新」，**任何时候用 memory 工具改过内容才前进**（只改关键词、重要度、归属等检索辅助属性不算）。
+- 落地：
+  - 新列 `last_verified_at`（老库自动迁移，见下）。新建条目为 NULL（从没复查过）。
+  - **老库迁移安全**（用户特别要求"千万别把人家本来的库弄坏"）：补列 + 回填写在**同一个写事务**里（`BEGIN IMMEDIATE` 先拿写锁、锁内复查列是否存在），要么整段成功要么整段回滚，不会留下"列有了、数据没回填"的半截库；多实例同时打开老库时，`ADD COLUMN` 撞上对方的 `duplicate column name` 一律视为成功，绝不因补列竞争把开库搞崩；回填只 `SET last_verified_at = updated_at WHERE last_verified_at IS NULL`——不覆盖任何已有值、不碰其它任何列；提交前自检回填结果必须是整型，否则整体回滚并报错（宁可这次开库失败，也不写坏值）。回填口径：旧 `updated_at` 的语义正是"内容改写∪整理封存取较新"，回填后展示与 rules 复查过滤都不跳变。
+  - `db.update()` 只有正文/标题/目标句/状态变了才推进 `updated_at`；关键词、重要度、归属、子类、corrected、编辑史一律不动时间戳。（状态算内容：归档/完结改变的是这条记忆的有效性，「已完成」列表也按它排序。）
+  - dream **正常跑完（done）**才写「上次确认」：给本轮实际复查过的条目（= 轮次计划里已经发出去的轮次清单）写 `last_verified_at = T`，不再碰 `updated_at`；计划缺失（升级瞬间在途/meta 丢失）回退旧口径「本窗口建立的条目」。用户中止、失败封存、中断自愈都不算复查完成，**不盖章**（宁可下次重新复查，也不声称"检查过、还是对的"）。
+  - 整理提示词（三语）改写：每条记忆行末显示「最后更新 / 上次确认」，并讲清「判新旧看最后更新；上次确认只说明复查过，不代表内容变过」。
+  - `system-guide` 只留一句「只有内容被改写，`updated_at` 时间戳才会更新」——旧版那句"整理复查确认过但内容没改不算更新"啰嗦且容易让人以为还有别的判定，删掉。
+  - `dream.rulesReviewDays` 判据继续用 `updated_at`（内容时间），注释与设置提示写明**刻意不用** `last_verified_at`——整理自己每轮都在刷它，拿它当判据等于防线失效。
+  - 检索衰减的年龄口径改成**两段加权**：内容年龄占 75%、使用年龄占 25%（`ACCESS_WEIGHT=0.25`）。原来只按「最后使用时间」算——被搜到一次年龄归零、权重回满 1.0，于是「被反复挖出来的错误记忆」能长期压住「写得更新但没人搜的正确教训」（#140 报告人实证的自我强化循环）。现在命中仍加分，但最多抬 25%：90 天前的内容即使刚被用过，权重也只有 0.3625（原来 1.0）。`last_verified_at` 仍不参与排序/衰减（整理会大面积刷它）；从未被用过时使用年龄回退内容年龄，新条目不吃亏。
+  - 冲突处理不再"替 AI 按时间选新"（#140 报告人第 6 点）：dream/reflect 提示词、system-guide、`memory_search` 的冲突提示统一改成——先判断哪条已过时，判断不了就把两条都留着、在总结里点名问用户；时间戳只作参考。
+- 未做（#140 其余提议）：`refutes` 反向指针、效力维度（拍板/推导/观察）——仍在讨论。
+
+## v0.33.8 (2026-12-13)
+
+### 提示词：importance 收紧——3 及以上是稀有档，虚标的降回 2（#140 复盘）
+
+- 起因：#140 报告人观察到「错误记忆靠被搜到赢下排序」，但我们核对代码发现他举的对子两条都是 `importance: 3`——按现行规则 importance≥3 **不参与时间衰减**，`last_accessed_at` 刷得再勤也不改变排序。真正的根因是 **AI 把 3 标滥了**（一条普通结论标 3 就永久霸榜，且不吃衰减）。
+- 结论（用户拍板）：**importance≥3 免衰减保留**——真重要的就不该衰减；要治的是乱标，不是继续改排序。
+- 改动（三语）：importance 准则重写为「默认 1 或 2；3 及以上是稀有档」，3/4 只留给「极其极其重要：安全、隐私、财产损失、非常严重的问题/红线」，并写明「≥3 不参与时间衰减，标高了等于永久霸榜」；`memory_remember` / `memory_update` 的参数说明、必填报错文案同步。
+- 反思轮新增第 6 问、梦境原子轮第 7 条、话题轮/项目总结轮同步收紧：**检查 importance，发现不致命却被标成 3 或更高的，改回 2**（存量虚标由 AI 在反思/整理时自己降档）。
+- 待定（下一轮讨论）：#140 提议的 `refutes` 反向指针、效力维度（拍板/推导/观察）。他提的 `last_verified_at`（新鲜度 = max(updated, min(accessed, verified))）在 0.34.0 只采纳了「列」与「复查认可」语义，**没采纳那个公式**（把"被读到"当"被确认"、且整理会大面积刷新它，会让整套条目一起变新）。
+
+## v0.33.7 (2026-12-12)
+
+### 修复：dream 租约泄漏——建消息抛异常后整窗卡在「已有 dream 任务在进行中」（#135）
+
+- 根因（报告人源码定位，核实属实）：`startWindowDream` 里 `claimDream` 之后 `buildDreamMessage` 裸调用，抛错时 `releaseDream` 不执行，租约留在库里 → 此后该窗口所有 `/dream` 都被拒，重启也不解（租约在 DB 里，不在内存）。
+- 触发源是脏时间戳：`updated_at` 为文本（如 `'2026-11-13 14:31:55'`）时 `new Date(x).toISOString()` 抛 `RangeError: Invalid time value`。文本来源之一是旧库 `dream_at` 合并——SQLite 类型序 TEXT > INTEGER，`MAX()` 遇文本会把文本原样写回 `updated_at`。
+- 修法三层：① `MemoryDb.upgrade()` 打开库时把文本时间戳按 UTC 规范化成毫秒（`windows.last_event_time/last_dream_time` 同办，解析不了的置 NULL），历史脏数据一次性治好；② `formatTime` 只认 number，非法值显示占位符「—」，不再抛；③ `startWindowDream` / `advanceDream` 里 claim/推进之后的每一步（快照写入、建消息、投递）都兜进 try/catch，异常一律释放租约并记 `dream-debug.log`，下个周期干净重来。
+- 回归测试 7 例：文本时间戳规范化、脏值下建消息不抛、起 dream 与 abort 后租约正常释放。
+
+### 修复：npm 包缺 docs/ 与 CHANGELOG，三份 README 共 36 处相对链接 404（#137）
+
+- npm 包只带 `files` 白名单命中项（外加 npm 自动包含的 package.json / README* / LICENSE / 入口），0.33.6 前 docs/ 与 CHANGELOG.md 都没进包——README 里「全部配置项」「工具参数」「版本兼容范围」等链接点进去全 404，且无任何提示。
+- 采纳报告人方案 B：`files` 补 `docs/**`、`CHANGELOG.md`、`src/i18n/README.md`、`src/prompts/README.md`，链接不用改（仓库与包内路径一致）。包体积 +约 194KB（未压缩），tarball 559KB。
+- 新增 `tests/readme-links.mjs` 锁死两条不变量：README 相对链接目标①仓库里真实存在、②确实在 `npm pack` 产物清单里（判据取真实产物，不手写白名单猜 npm 规则）；已并入 `npm test`。
+
+### 修复：整理轮步数上限误熔断真用户插话后的任务（#138）
+
+- 现象：整理/反思轮跑到一半用户插话接着干活，那批工具步仍被算进「整理轮预算」——第 31 步被塞「立即收尾」、第 37 步直接 `throw` 熔断，用户的活被掐断。
+- 修法（采纳报告人方案）：新增 `turnRealUser` 标记，`source.kind === 'user'` 的消息到达即解除本轮插件轮身份、清步数与熔断闩、`capActive` 追加该标记判定；同轮后续组推进的 marker 不再把用户轮拉回插件轮。marker/打点不刷新活跃度的既有语义不变。`turn/start` 重置该标记。
+- 回归测试 5 例：插话后 40 步不熔断、不注入收尾提醒、租约不被误清、同轮后续 marker 不夺回轮归属。
+
+### 修复：单个工具名撞车不再让整插件 plugin.failed（#141）
+
+- 现象：宿主全局工具层同名即抛（`tool "memory_search" is already registered …`），一个 `register` 抛错就中断整段 apply → `plugin.failed` → 注入/检索/反思/dream 全停摆。报告人环境里 0.33.6 与该组新装插件共存时稳定复现。
+- 修法：工具注册逐个兜住——撞名的那个工具放弃并记清名字（`warn` + 汇总 `error`），其余工具与全部记忆功能照常上线。按「各扫门前雪」原则不为对方插件改名或做跨插件适配；撞名（含本插件被 profile 装了两份）由用户在插件列表里自行解决，但插件不再自伤。
+- 回归测试 3 例：撞名时 apply 不抛、其余工具照常注册、日志点名撞的是哪个工具。
+
+### 修复：历史工作区的 memory.db 常驻句柄，Windows 上项目文件夹删不掉/挪不动（#139）
+
+- 现象（报告人在 17 个工作区的 dsh web 上实测）：主进程长期持有每个历史工作区的 `<ws>/.meow-memory-next/memory.db` 句柄直到退出，资源管理器删/改名/移动一律提示「文件夹正在被另一个程序使用」。
+- 根因：`dbCache` 只开不关、`closeAllDbs()` 只在插件 dispose 调；而三条高频路径都会给每个历史工作区开库——① 启动窗口索引扫描（每个 workspace `listWindows()`）；② GUI 每 60 秒轮询 `/meow-memory-next/dreamed-sessions` 与 `/meow-memory-next/skip-dreams` 全量快照；③ dream 自动扫描（默认每 15 分钟遍历 windowIndex 全部窗口）。
+- 修法三层：① 上述三条「扫一遍历史工作区」的读路径改用 `withTempDb`（开 → 用 → 关，不进缓存）；② GUI 快照按工作区缓存 60 秒（未命中才开库，读完即关），任何一次状态广播都会失效对应工作区快照——SSE 仍即时，缓存只影响兜底对账的最坏延迟且不会把旧状态盖回客户端；③ 新增空闲库回收：10 分钟没被碰过且**无活跃 dream 租约**的缓存库自动关闭（5 分钟一轮，定时器整体 try/catch + unref，dispose 清理）。
+- 行为边界：真正在用的工作区库照常常驻（热路径不退化）；正在 dream 的工作区永不被回收（心跳/推进需要活连接）；TTL 后的库再被访问时按需重开（状态在文件里，不丢数据）。
+- 回归测试 11 例：空闲回收与句柄释放（文件可改名）、活跃租约保护、快照 60 秒缓存与广播失效、dream 扫描与启动索引扫描都不留常驻句柄。
+
+### 新增：`memory_remember` 的 `replaces`——写入时顺手作废被取代的旧条目（#140）
+
+- 先澄清一个误会（也是报告人的措辞）：`archived` 本身就是失效语义，而且读层三处都只取 `active`——首轮画像/每消息命中（`inject.ts`）、`memory_search` 默认（`listSearchable` = active，+ todo 的 stale）、dream 清单（#134）；归档只翻状态、内容不删，`memory_update({status:'active'})` 一条命令就能恢复，不需要写 SQL。
+- 真正的缺口在**写入侧**：纠正旧结论时没有任何动作替 AI 归档旧条（相似度 <0.8 走新增，旧条目原样 active；≥0.8 才就地合并改正文），全靠 AI 自己记得再调一次 `memory_update`——忘了就变成「库里一条错一条对，都还在用」。
+- 修法（opt-in，不传则行为逐字节不变）：`memory_remember` 新增 `replaces`（旧条目 id 数组或逗号串，命名取大白话「取代了哪几条」而不是 issue 里的 supersedes）。写入成功后这些条目置 `archived` 并追加 editHistory（审计口径与 `memory_update` 一致）；回执回传 `archived`（实际归档的 id）与 `replacesMissing`（找不到 / 短 id 命中多条的 id，**不猜**、原样交回让模型用完整 id 重试）；指向本条自身的 id 忽略。不传 `replaces` 也完全可以：写完用 `memory_update` 归档旧条，prompt 就是这么教的（参数只是省一步的捷径）。
+- 文档同步：`docs/工具参考.md`、`docs/tool-reference.md` 补参数与返回字段，顺带修正「`keywords` 必填」的过期描述（#124/#130 后它早已可选、缺失自动提取）；三语 `prompts/*/tools.md` 新增 3 个键（check-lang 全绿）。
+- 回归测试 8 例：旧条归档/新条不受影响/退出可检索集合/回执渲染/不传时向后兼容/找不到的 id 不猜。
+- 报告人第 3 点（“1~2 位数字关键词被 `sanitizeKeywords` 静默丢弃”）**与 0.33.6 源码不符**：本仓库没有 `sanitizeKeywords`/`BARE_NUM_RE`，写入不做数字关键词净化；1–2 位纯数字只在**每消息命中链路**的准入过滤里被丢掉（#122，读侧），检索与回显均不受影响。已在 issue 回复中说明，不改码。
+
+### 修复：混合标识符关键词（型号7 / X7）永远命中不了（#140 第 3 点，实测确认）
+
+- 报告人说「1~2 位数字关键词被 `sanitizeKeywords` 丢弃」——本仓库没有该函数，写入不做净化（已在 issue 回复澄清）。但顺着他的场景实测发现**真实缺口**：`tokenize('型号7')` = `['型号','7']`，命中链路把「7」当纯数字滤掉、只剩「型号」一个 2 字词，单关键词单 token 过不了「≥2 个关键词命中 / 任一命中 token ≥3 字符」的门槛 → `型号7`、`X7`、`A7` 这类最自然的标识符写法**永远命中不了**。
+- 修法：命中链路增加「标识符整词命中」强信号——关键词含 ASCII 字母或数字（长度 ≥2、非 1~2 位纯数字）且整词出现在用户消息里、命中处左右都不是字母数字 → 放行。纯数字「7」仍拦（会匹配一切）；纯中文关键词仍不走子串匹配（#126 的结论保持，「测试」不会被「压力测试」蹭到）。
+- 回归测试 5 例：型号7 命中 / 7 仍拦 / X7 命中 / X70 不蹭 X7 / 纯中文不被子串蹭。
+
+### 提示词：把「归档」教明白——写替代条目时顺手归档旧条 + archived 可查可恢复（#140 第 1/2 点）
+
+- 反思轮（`reflect.md` 三语）：【一】新增第 4 问（用户口述原句）「你用 memory_remember 新建的记忆，是否可以替代某条旧记忆？如果是，请使用 replaces 参数」；【二】新增第 5 问（本轮新建/更新的记忆是否让某条旧记忆不再成立 → 归档旧条，宁可多搜一次）。
+- 系统手册（`system-guide.md` 三语）：`memory_remember` 说明补同一句教法（替代旧记忆就用 replaces，工具顺手归档；不传就自己 `memory_update` 归档）；`memory_search` 说明补「已归档默认搜不到，翻历史/恢复传 status:'all'」；status 准则把 archived 从「删除」改成「失效：不参与注入与检索、内容保留、可查可恢复」。
+- 工具文案（`tools.md` 三语）：`memory_update.description` 与 `memory_search.param.status` 同步正确语义（原文案把 archived 说成「删除」，是「以为归档就没救了」的根源）。
+- 回归：`check-lang` 三语键集/占位符全绿。
+
 ## Fork 说明（meow-memory-next）
 
 本仓库是 meow-memory-next，由 **Alisa Mikhailovna Kujou（585885）** 维护：
