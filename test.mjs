@@ -4,7 +4,7 @@
  * 部分 2：apply 级（mock ctx：工具注册、pre-step 注入、turn-stopping 反思、disabled）。
  * 用法：node test.mjs（先 build）
  */
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync, readFileSync, utimesSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync, readFileSync, utimesSync, renameSync } from 'node:fs'
 import { tmpdir, homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import {
@@ -73,6 +73,12 @@ import {
   minutesInTimeZone,
   isDreamSuppressed,
   collectDreamStates,
+  invalidateDreamSnapshot,
+  DreamStateBroadcast,
+  openDbCount,
+  sweepIdleDbs,
+  DB_IDLE_TTL_MS,
+  DREAM_LEASE_MS,
   sessionEventsOf,
   sweepHomeLogs,
   DEFAULT_HOME_DIR,
@@ -221,6 +227,89 @@ check('update by prefix', db.update('topic', topicId.slice(0, 8), { status: 'act
   dbT.close()
   closeAllDbs() // 工具内部 getDb 的缓存连接一并关掉（Windows 文件锁）
   rmSync(wsT, { recursive: true, force: true })
+}
+
+// ── #140：replaces —— 写入时顺手把被取代的旧条目归档（失效）───────────────
+// 报告人的真实缺口：纠正一个旧结论时，工具没有任何动作替你把旧条目失效，纠正
+// 只是「又加了一条 active」，旧条目照样参与注入与检索（全靠 AI 记得再调一次
+// memory_update）。replaces 把这一步并进写入：opt-in，不传则行为完全不变。
+{
+  const wsSup = mkdtempSync(join(tmpdir(), 'mm-supersede-'))
+  const modSup = await import('./lib/index.js')
+  const toolsSup = []
+  modSup.registerMemoryTools((t) => toolsSup.push(t), '.meow-memory-next')
+  const byNameSup = Object.fromEntries(toolsSup.map((t) => [t.name, t]))
+  const execSup = () => ({ agent: { session: { header: { id: 'win-sup', cwd: wsSup } } } })
+
+  const oldSup = await byNameSup.memory_remember.execute({ content: '旧结论：配置文件在插件包根目录', project: 'p', keywords: ['配置'], importance: 2 }, execSup())
+  check('#140 前置：旧条目写入为 active', getDb(wsSup, '.meow-memory-next').findById(oldSup.id)?.row.status === 'active')
+
+  const newSup = await byNameSup.memory_remember.execute({
+    content: '纠正：配置实际在 profile 的 cordis.patch.yml，包根那份是旧版遗留',
+    project: 'p',
+    keywords: ['配置'],
+    importance: 2,
+    replaces: [oldSup.id],
+  }, execSup())
+  const dbSup = getDb(wsSup, '.meow-memory-next')
+  check('#140 replaces 把旧条目置为 archived', dbSup.findById(oldSup.id)?.row.status === 'archived')
+  check('#140 回执回传归档的 id', Array.isArray(newSup.archived) && newSup.archived.includes(oldSup.id), JSON.stringify(newSup.archived))
+  check('#140 新条目本身仍是 active', dbSup.findById(newSup.id)?.row.status === 'active')
+  check('#140 归档后退出可检索集合（默认只搜 active）', !dbSup.listSearchable('fact').some((r) => r.id === oldSup.id))
+  const renderSup = byNameSup.memory_remember.output.render([], newSup)
+  check('#140 回执渲染写明已归档', String(renderSup[0]?.text ?? '').includes('已归档'))
+
+  const plainSup = await byNameSup.memory_remember.execute({ content: '一条普通记忆（不传 replaces）', project: 'p', keywords: ['普通'], importance: 1 }, execSup())
+  check('#140 不传 replaces 时回执不含归档字段（向后兼容）', plainSup.archived === undefined && plainSup.replacesMissing === undefined)
+
+  const missSup = await byNameSup.memory_remember.execute({ content: '带垃圾 id 的条目', project: 'p', keywords: ['垃圾'], importance: 1, replaces: 'zzzzzzzzz-doesnotexist' }, execSup())
+  check('#140 找不到的 id 不猜、进 replacesMissing', Array.isArray(missSup.replacesMissing) && missSup.replacesMissing.length === 1 && (missSup.archived ?? []).length === 0)
+
+  // ── v0.35.0 反向指针（refuted_by）：replaces 归档时自动写；memory_update 可事后写/清 ──
+  check('#140 replaces 自动写反向指针（旧条 refuted_by = 新条 id）', dbSup.findById(oldSup.id)?.row.refuted_by === newSup.id)
+  const readOldSup = await byNameSup.memory_read.execute({ id: oldSup.id }, execSup())
+  check('#140 memory_read 回传 refuted_by', readOldSup.refuted_by === newSup.id)
+  check('#140 memory_read 渲染点出被取代', String(byNameSup.memory_read.output.render([], readOldSup)[0]?.text ?? '').includes('已被取代'))
+  const old2 = await byNameSup.memory_remember.execute({ content: '旧结论二：端口改用 8080', project: 'p', keywords: ['端口', '8080'], importance: 2 }, execSup())
+  const upd2 = await byNameSup.memory_update.execute({ id: old2.id, status: 'archived', refuted_by: newSup.id.slice(0, 12) }, execSup())
+  check('#140 memory_update 事后否决写入反向指针（短 id 归一为完整 id）', upd2.ok === true && dbSup.findById(old2.id)?.row.refuted_by === newSup.id)
+  const searchAll = await byNameSup.memory_search.execute({ query: '端口 8080', status: 'all', k: 10 }, execSup())
+  const hitOld2 = (searchAll.hits ?? []).find((h) => h.id === old2.id)
+  check('#140 检索 status:all 带出 refuted_by', hitOld2?.refuted_by === newSup.id, JSON.stringify(hitOld2?.refuted_by))
+  check('#140 检索渲染点出「已被…取代」', byNameSup.memory_search.output.render([], searchAll).some((t) => String(t.text).includes('已被')))
+  const upd3 = await byNameSup.memory_update.execute({ id: old2.id, refuted_by: '' }, execSup())
+  check('#140 refuted_by 空串 = 解除否决（清空）', upd3.ok === true && dbSup.findById(old2.id)?.row.refuted_by === null)
+  let refErr = ''
+  try { await byNameSup.memory_update.execute({ id: old2.id, refuted_by: 'zzzzzzzzz-doesnotexist' }, execSup()) } catch (e) { refErr = String(e?.message ?? e) }
+  check('#140 refuted_by 找不到 → 报错不猜', refErr.includes('没有匹配'))
+  let selfErr = ''
+  try { await byNameSup.memory_update.execute({ id: old2.id, refuted_by: old2.id }, execSup()) } catch (e) { selfErr = String(e?.message ?? e) }
+  check('#140 refuted_by 指向自己 → 报错', selfErr.includes('不能指向自己'))
+
+  closeAllDbs()
+  rmSync(wsSup, { recursive: true, force: true })
+}
+
+// ── v0.35.0：反向指针列迁移（纯新增、无回填；老数据 NULL）+ 写入不刷新 updated_at ──
+{
+  const wsRB = mkdtempSync(join(tmpdir(), 'mm-refutedby-'))
+  const pathRB = memoryDbPath(wsRB)
+  let idRB
+  {
+    const db = new MemoryDb(pathRB)
+    idRB = db.insert({ level: 'fact', content: '迁移前的条目', source_session: 's-old' }).id
+    for (const lv of ['soul', 'user', 'project', 'fact', 'lesson', 'topic', 'rules']) {
+      db.db.exec(`ALTER TABLE ${lv} DROP COLUMN refuted_by`)
+    }
+    db.close()
+  }
+  const dbRB = new MemoryDb(pathRB)
+  const beforeRB = dbRB.findById(idRB).row
+  check('refuted_by 迁移：补列且老数据为 null（= 从未被否决）', beforeRB.refuted_by === null && beforeRB.content === '迁移前的条目')
+  check('refuted_by 写入可用', dbRB.update('fact', idRB, { refuted_by: '0abc' }) === true && dbRB.findById(idRB).row.refuted_by === '0abc')
+  check('refuted_by 不是内容：写入不刷新 updated_at', dbRB.findById(idRB).row.updated_at === beforeRB.updated_at)
+  dbRB.close()
+  rmSync(wsRB, { recursive: true, force: true })
 }
 
 // ── 隐私倾向：privacy.enabled=true 时 memory_remember / memory_update 描述追加红线句；
@@ -588,9 +677,13 @@ check('check gate passes after interval', dbW.claimCheckGate(0) === true)
   // 第 3 次：达上限 → 封存止损（不再无限重试）
   dbF.claimDream(widF, 'o-f3', 1000, LEASE)
   const leaseF3 = dbF.getDreamLease(widF)
+  const preUpdFail = dbF.list('fact')[0].updated_at
   const retF3 = recoverInterruptedDream(dbF, widF, wsF, '.meow-memory-next')
   console.log('DBG leaseT=', leaseF3?.T, 'ret=', retF3, 'meta=', JSON.stringify(dbF.db.prepare("SELECT key, value FROM dream_meta WHERE key LIKE 'dreamfail%' ORDER BY key").all()), 'last_dream=', dbF.getWindow(widF)?.last_dream_time)
   check('recover zero-progress seals at cap', dbF.getWindow(widF)?.last_dream_time !== null && dbF.getDreamLease(widF) === null)
+  // v0.34.0：中断/失败封存=复查没跑完，不盖章；内容时间戳也不许被整理刷新
+  check('seal does not stamp last_verified_at (review not completed)', dbF.list('fact')[0].last_verified_at === null)
+  check('seal leaves updated_at untouched', dbF.list('fact')[0].updated_at === preUpdFail)
   // 封存即收尾：计数清零（下一轮从 1 重计，不继承旧失败）
   check('failure counter cleared after seal', dbF.recordDreamFailure(widF, 1000) === 1)
   dbF.clearDreamFailure(widF)
@@ -871,11 +964,34 @@ const dreamMsg0 = buildDreamMessage(dbD, wid, 5000, rounds, 0)
 const d0 = dreamMsg0.content.map((b) => (b.type === 'text' ? b.text : '')).join('')
 check('dream round0 marker + title', d0.includes('[meow-memory-next-dream]') && d0.includes('第 1/3 组 - 原子记忆条目'))
 check('dream round0 project headings', d0.includes('【project：dsh】') && d0.includes('【project：femo】') && d0.includes('【project：无项目 - 全局信息，或缺少项目标签】'))
-check('dream round0 T label + timestamp rule', d0.includes('本窗口记忆封存时间戳：1970-01-01 00:00') && d0.includes('时间戳规则') && d0.includes('**最后更新**'))
+check('dream round0 T label + timestamp rule', d0.includes('本窗口记忆封存时间戳：1970-01-01 00:00') && d0.includes('时间戳规则') && d0.includes('「最后更新」') && d0.includes('「上次确认」'))
 check('dream round0 judgement + rules', d0.includes('如何判断该更新') && d0.includes('project标签是否准确') && d0.includes('importance') && d0.includes('拆分成多条') && d0.includes('本组整理完成'))
-check('dream round0 row full id + absolute timestamps', /\[fact [a-z0-9]{9}-[a-z0-9]{26} \d{4}-\d{2}-\d{2} \d{2}:\d{2}\]/.test(d0))
+check('dream round0 row full id + absolute timestamps', /\[fact [a-z0-9]{9}-[a-z0-9]{26} 最后更新 \d{4}-\d{2}-\d{2} \d{2}:\d{2}\]/.test(d0))
 check('dream round0 rows carry keywords line', d0.includes('关键词: 事实, 测试') && d0.includes('关键词: （无）'))
 check('dream round0 excludes topic rows', !d0.includes('话题X') && !d0.includes('外来话题'))
+// v0.34.0：两个时间戳分开。updated_at=最后更新（只有内容改写才前进）；
+// last_verified_at=上次确认（只由整理收尾写，不碰 updated_at）
+const tsFact = dbD.insert({ level: 'fact', content: '时间戳语义测试', project: 'dsh', source_session: wid, created_at: 1200 })
+dbD.db.prepare('UPDATE fact SET updated_at = ? WHERE id = ?').run(1000, tsFact.id) // 固定起点便于断言
+dbD.update('fact', tsFact.id, { keywords: ['甲', '乙'], importance: 3, project: 'femo' })
+check('updated_at unchanged by retrieval-only edits (keywords/importance/project)', dbD.findById(tsFact.id).row.updated_at === 1000)
+check('retrieval-only edits still applied', dbD.findById(tsFact.id).row.importance === 3 && dbD.findById(tsFact.id).row.project === 'femo')
+dbD.update('fact', tsFact.id, { content: '时间戳语义测试（改）' })
+const tsAfterContent = dbD.findById(tsFact.id).row
+check('updated_at bumped by content edit', tsAfterContent.updated_at > 1000)
+check('content edit does not touch last_verified_at', tsAfterContent.last_verified_at === null)
+const tsVerified0 = dbD.stampVerified([{ level: 'fact', id: tsFact.id }], 5000)
+const tsAfterVerify = dbD.findById(tsFact.id).row
+check('stampVerified writes last_verified_at', tsVerified0 === 1 && tsAfterVerify.last_verified_at === 5000)
+check('stampVerified leaves updated_at alone', tsAfterVerify.updated_at === tsAfterContent.updated_at)
+dbD.stampVerified([{ level: 'fact', id: tsFact.id }], 4000)
+check('stampVerified never moves backwards', dbD.findById(tsFact.id).row.last_verified_at === 5000)
+// 状态变更算内容变更（「已完成」列表按它排序）；纯审计字段（editHistory）不算
+dbD.update('fact', tsFact.id, { editHistory: 'jot-remember-win-dream-turn(1)' })
+check('audit-only edit does not bump updated_at', dbD.findById(tsFact.id).row.updated_at === tsAfterContent.updated_at)
+dbD.update('fact', tsFact.id, { status: 'archived' })
+check('status change bumps updated_at', dbD.findById(tsFact.id).row.updated_at > tsAfterContent.updated_at)
+dbD.update('fact', tsFact.id, { status: 'active' })
 
 // v0.17.0：accessed（memory_read 查阅留痕）进第一轮清单；rules 防 churn 时间过滤
 const readFact = dbD.insert({ level: 'fact', content: '查阅过的事实', project: 'dsh', source_session: 'win-other3', created_at: 800 })
@@ -929,6 +1045,7 @@ advanceDream(agentClaim, '.meow-memory-next') // 仅 topic 轮 → 收尾
 check('advanceDream finishes (only topic round)', dbClaim.getDreamLease('win-claim') === null)
 check('advanceDream sets last_dream_time', dbClaim.getWindow('win-claim')?.last_dream_time !== null)
 dbClaim.insert({ level: 'fact', content: '待整理的记忆', source_session: 'win-claim' })
+const preUpdClaim = dbClaim.list('fact').find((r) => r.content === '待整理的记忆')?.updated_at
 check('startWindowDream: ok', startWindowDream({}, agentClaim, wsClaim, '.meow-memory-next') === true)
 check('startWindowDream: second rejected while running', startWindowDream({}, agentClaim, wsClaim, '.meow-memory-next') === false)
 check('lease set while running', dbClaim.getDreamLease('win-claim') !== null)
@@ -937,6 +1054,12 @@ check('advanceDream advances to topic round', dbClaim.getDreamLease('win-claim')
 advanceDream(agentClaim, '.meow-memory-next') // topic 轮完成 → 收尾
 check('advanceDream finishes after topic round', dbClaim.getDreamLease('win-claim') === null)
 check('advanceDream sets last_dream_time', dbClaim.getWindow('win-claim')?.last_dream_time !== null)
+{
+  // v0.34.0：整理收尾只给本轮复查过的条目盖「上次确认」，绝不动 updated_at（内容时间）
+  const reviewedClaim = dbClaim.list('fact').find((r) => r.content === '待整理的记忆')
+  check('dream finalize stamps last_verified_at', typeof reviewedClaim?.last_verified_at === 'number' && reviewedClaim.last_verified_at > 0)
+  check('dream finalize leaves updated_at untouched', reviewedClaim?.updated_at === preUpdClaim, `before=${preUpdClaim} after=${reviewedClaim?.updated_at}`)
+}
 
 // 双版本投递契约（2026-09-10）：第 0 组 followup（另起轮），后续组 steer（连着同轮
 // ——dream 多组不分轮，一个任务一个 turn）。有 followup 也必须走 steer 推进。
@@ -970,6 +1093,7 @@ dbClaim.touchWindow('win-claim', wsClaim, Date.now())
 startWindowDream({}, agentClaim, wsClaim, '.meow-memory-next')
 abortDream(agentClaim, '.meow-memory-next')
 check('abortDream finalizes immediately', dbClaim.getDreamLease('win-claim') === null && dbClaim.getWindow('win-claim')?.last_dream_time !== null)
+check('abortDream does not stamp last_verified_at (user stopped it)', dbClaim.list('fact').find((r) => r.content === '中止用记忆')?.last_verified_at === null)
 dbClaim.close()
 
 // steer 抛错兜底（2026-09-10，dsh 0.1.5 实测事故回归）：0.1.5 起 agent 的 inbox
@@ -996,6 +1120,54 @@ check(
   startWindowDream({}, agentSteerOk, wsSteerFail, '.meow-memory-next') === true && steeredSteerOk.length === 1,
 )
 dbSteerFail.close()
+
+// #135 脏时间戳（报告人库里 updated_at 是 'YYYY-MM-DD HH:MM:SS' 文本，来源是旧
+// dream_at 合并时 SQLite 的 MAX() 取文本，或外部导入）：
+// ① 重开库时规范化成毫秒整数（根因修复，历史脏数据一次性治好）；
+// ② 即便规范化漏掉（开库后又被外部改成文本），建消息也不许抛——formatTime 只认
+//    number，非法值降级为「—」；
+// ③ 以前这里抛 RangeError 后 releaseDream 不执行，租约留在库里，本窗口此后所有
+//    /dream 都回「已有任务在进行中」且重启不解。现在必须能正常起、也正常放。
+{
+  const wsBad = mkdtempSync(join(tmpdir(), 'mm-bad-ts-'))
+  const badText = '2026-11-13 14:31:55'
+  const badMillis = Date.UTC(2026, 10, 13, 14, 31, 55)
+  const dbBad = new MemoryDb(memoryDbPath(wsBad))
+  dbBad.touchWindow('win-bad-ts', wsBad, Date.now())
+  const recBad = dbBad.insert({ level: 'fact', content: '脏时间戳用例', source_session: 'win-bad-ts' })
+  dbBad.db.prepare('UPDATE fact SET updated_at = ? WHERE id = ?').run(badText, recBad.id)
+  dbBad.db.prepare('UPDATE windows SET last_dream_time = ? WHERE session_id = ?').run(badText, 'win-bad-ts')
+  dbBad.close()
+
+  const dbBad2 = new MemoryDb(memoryDbPath(wsBad)) // 重开 = 升级/规范化入口
+  const rep = dbBad2.db.prepare('SELECT updated_at, typeof(updated_at) AS t FROM fact WHERE id = ?').get(recBad.id)
+  check('#135: 重开库把文本 updated_at 规范化为毫秒整数', rep.t === 'integer' && rep.updated_at === badMillis, JSON.stringify(rep))
+  const repWin = dbBad2.db.prepare("SELECT last_dream_time AS v, typeof(last_dream_time) AS t FROM windows WHERE session_id = 'win-bad-ts'").get()
+  check('#135: windows.last_dream_time 同样规范化', repWin.t === 'integer' && repWin.v === badMillis, JSON.stringify(repWin))
+
+  // ② 模拟「开库后才脏」（外部改库）：建消息不许崩，时间显示降级
+  dbBad2.db.prepare('UPDATE fact SET updated_at = ? WHERE id = ?').run(badText, recBad.id)
+  let badMsg = ''
+  let badThrew = false
+  try {
+    const msg = buildDreamMessage(dbBad2, 'win-bad-ts', Date.now(), collectDreamRounds(dbBad2, 'win-bad-ts', wsBad, '.meow-memory-next'), 0)
+    badMsg = msg.content.map((b) => (b.type === 'text' ? b.text : '')).join('')
+  } catch {
+    badThrew = true
+  }
+  check('#135: 文本时间戳下 buildDreamMessage 不抛（formatTime 降级）', badThrew === false)
+  check('#135: 非法时间显示为占位符「—」', badThrew === false && badMsg.includes('—'))
+
+  // ③ 修复前：抛错 + 租约泄漏；现在：正常起、正常放
+  const steeredBad = []
+  const agentBad = { session: { header: { id: 'win-bad-ts', cwd: wsBad } }, steer: (m) => steeredBad.push(m) }
+  check('#135: 规范化后可正常起 dream（不再抛 + 租约不泄漏）', startWindowDream({}, agentBad, wsBad, '.meow-memory-next') === true && steeredBad.length === 1)
+  check('#135: dream 起后租约存在', getDb(wsBad, '.meow-memory-next').getDreamLease('win-bad-ts') !== null)
+  abortDream(agentBad, '.meow-memory-next')
+  check('#135: abort 后租约释放', getDb(wsBad, '.meow-memory-next').getDreamLease('win-bad-ts') === null)
+  dbBad2.close()
+  closeAllDbs()
+}
 
 // 跨实例推进（原「孤儿收尾」）：状态在 DB 租约，任何实例的 turn-stopping 都能推进/收尾
 const wsOrphan = mkdtempSync(join(tmpdir(), 'mm-orphan-'))
@@ -1103,6 +1275,78 @@ const wsNoDb = mkdtempSync(join(tmpdir(), 'mm-nodb-'))
 const iconStates2 = collectDreamStates([{ header: { id: 'any', cwd: wsNoDb }, revision: 'r1' }])
 check('dream-states: workspace without memory db skipped (no db created)', iconStates2.dreamed.length === 0 && iconStates2.dreaming.length === 0 && !existsSync(join(wsNoDb, '.meow-memory-next', 'memory.db')))
 dbIcon.close()
+
+// ── #139：历史工作区库句柄不常驻（读完即关 + 60s 快照缓存 + 空闲回收）────────────
+// 现场：dsh web 长期运行时，启动扫描 / GUI 每 60s 轮询 / dream 扫描都会把每个历史
+// 工作区的 memory.db 打开并一直持有 → Windows 上项目文件夹删不掉、挪不动。
+{
+  // ① 空闲回收：getDb 建常驻句柄，超 TTL 且无活跃 dream 租约 → 关库，目录可改名
+  const wsIdle = mkdtempSync(join(tmpdir(), 'mm-idle-db-'))
+  const _dbIdle = getDb(wsIdle, '.meow-memory-next')
+  const beforeIdle = openDbCount()
+  check('#139 getDb 建常驻缓存句柄', beforeIdle >= 1)
+  const closedIdle = sweepIdleDbs(DB_IDLE_TTL_MS, DREAM_LEASE_MS, Date.now() + DB_IDLE_TTL_MS + 1)
+  check('#139 超时且无 dream 租约的库被回收', closedIdle >= 1 && openDbCount() < beforeIdle, `closed=${closedIdle}`)
+  let renameOk = true
+  try {
+    renameSync(join(wsIdle, '.meow-memory-next', 'memory.db'), join(wsIdle, '.meow-memory-next', 'memory.db.renamed'))
+  } catch {
+    renameOk = false
+  }
+  check('#139 回收后库文件句柄已释放（可改名，Windows 同款判据）', renameOk === true)
+
+  // ② 有活跃 dream 租约的库不被回收（心跳/推进要用）
+  const wsLease = mkdtempSync(join(tmpdir(), 'mm-idle-lease-'))
+  const dbLease = getDb(wsLease, '.meow-memory-next')
+  dbLease.touchWindow('s-lease', wsLease, Date.now())
+  dbLease.claimDream('s-lease', 'idle-test-owner', Date.now(), DREAM_LEASE_MS)
+  check('#139 活跃租约能被识别', dbLease.hasActiveDreamLease(DREAM_LEASE_MS) === true)
+  const beforeLease = openDbCount()
+  sweepIdleDbs(0, DREAM_LEASE_MS)
+  check('#139 有活跃 dream 租约的库不被回收', openDbCount() === beforeLease)
+  dbLease.releaseDream('s-lease')
+  sweepIdleDbs(0, DREAM_LEASE_MS)
+  check('#139 租约释放后可回收', openDbCount() < beforeLease)
+
+  // ③ GUI 快照：60s 缓存命中不重开库；失效后立刻读到真状态
+  const wsSnap = mkdtempSync(join(tmpdir(), 'mm-snap-'))
+  const dbSnap = new MemoryDb(memoryDbPath(wsSnap))
+  dbSnap.touchWindow('s-snap', wsSnap, Date.now() - 1000)
+  dbSnap.finishDream('s-snap', Date.now() - 500)
+  check('#139 快照首次读到 dreamed', collectDreamStates([{ id: 'x', cwd: wsSnap }]).dreamed.includes('s-snap'))
+  dbSnap.touchWindow('s-snap', wsSnap, Date.now()) // 有新活动 → 不该再算 dreamed
+  check('#139 60 秒内复用快照（不重复开库）', collectDreamStates([{ id: 'x', cwd: wsSnap }]).dreamed.includes('s-snap'))
+  invalidateDreamSnapshot(wsSnap)
+  check('#139 失效后重读快照（状态即时更新）', collectDreamStates([{ id: 'x', cwd: wsSnap }]).dreamed.length === 0)
+  dbSnap.finishDream('s-snap', Date.now()) // 回到 dreamed
+  check('#139 再缓存期内仍读旧快照', collectDreamStates([{ id: 'x', cwd: wsSnap }]).dreamed.length === 0)
+  const snapBroadcast = new DreamStateBroadcast(undefined, () => wsSnap)
+  snapBroadcast.broadcast('s-snap', 'dreamed')
+  check('#139 广播状态变化后快照失效（不会被旧快照盖回去）', collectDreamStates([{ id: 'x', cwd: wsSnap }]).dreamed.includes('s-snap'))
+  dbSnap.close()
+
+  // ④ dream 扫描：读完即关，不常驻句柄（窗口已 dream 过 = 不需要启动，纯读判定）
+  const cfg139 = { enabled: true, idleMinutes: 180, checkMinutes: 15, suppressWindows: [], suppressLeadMinutes: 15, timeZone: 'Asia/Shanghai', rulesReviewDays: 2 }
+  const wsSweep = mkdtempSync(join(tmpdir(), 'mm-sweep-temp-'))
+  const dbSweep = new MemoryDb(memoryDbPath(wsSweep))
+  dbSweep.touchWindow('s-sweep', wsSweep, Date.now() - 1000)
+  dbSweep.finishDream('s-sweep', Date.now() - 500)
+  dbSweep.close()
+  const beforeSweep = openDbCount()
+  dreamSweepOnce({ get: () => undefined }, cfg139, '.meow-memory-next', new Map([['s-sweep', wsSweep]]))
+  check('#139 dream 扫描读完即关（不常驻句柄）', openDbCount() === beforeSweep)
+
+  // ⑤ 启动窗口索引扫描：同样不常驻句柄
+  const wsIdx = mkdtempSync(join(tmpdir(), 'mm-idx-temp-'))
+  const dbIdx = new MemoryDb(memoryDbPath(wsIdx))
+  dbIdx.touchWindow('s-idx', wsIdx, Date.now())
+  dbIdx.close()
+  const idxFile = join(mkdtempSync(join(tmpdir(), 'mm-idx-home-')), 'window-index.json')
+  writeFileSync(idxFile, JSON.stringify({ 's-idx': wsIdx }), 'utf8')
+  const beforeIdx = openDbCount()
+  loadWindowIndex('.meow-memory-next', idxFile)
+  check('#139 启动索引扫描读完即关（不常驻句柄）', openDbCount() === beforeIdx)
+}
 
 // ── dream 时区（用户系统是美区时间，抑制时段必须按 Asia/Shanghai 算） ───────
 const midnightUtc = new Date('2026-08-15T00:00:00.000Z')
@@ -1227,6 +1471,32 @@ check('new session gets hits', inj3 !== null && inj3.text.includes('3081 端口�
   dbH.close()
   rmSync(wsH, { recursive: true, force: true })
 }
+// ── #140-③：标识符关键词（型号7 / X7）整词命中，短数字「7」仍拦 ─────────────
+// 实测背景（2026-12-12）：tokenize('型号7') = ['型号','7']，命中链路把「7」当纯数字
+// 滤掉、只剩「型号」，单关键词单 token 过不了准入门槛 → 「型号7」永远命中不了。
+// 修法：含 ASCII 字母/数字的关键词整词出现在消息里（左右非字母数字）即强信号放行；
+// 1-2 位纯数字与纯中文关键词仍按 #122/#126 的结论处理。
+{
+  const wsKw = mkdtempSync(join(tmpdir(), 'mm-kw-ident-'))
+  const dbKw = new MemoryDb(memoryDbPath(wsKw))
+  const insKw = (content, keywords) => dbKw.insert({ level: 'fact', content, keywords, project: null, created_at: 1000 })
+  insKw('型号7 的接线方式', ['型号7'])
+  insKw('7 号端口的默认值', ['7'])
+  insKw('X7 的固件版本', ['X7'])
+  insKw('压力测试的结论', ['测试'])
+  const hitHasKw = (sid, q, needle) => {
+    const inj = buildHitInjection(dbKw, wsKw, sid, q, { hitTopK: 5 }, '.meow-memory-next')
+    return inj !== null && inj.text.includes(needle)
+  }
+  check('#140 标识符关键词「型号7」整词命中', hitHasKw('kw1', '型号7 怎么接线', '型号7 的接线'))
+  check('#140 纯数字「7」仍被拦（不匹配一切）', !hitHasKw('kw2', '7 号端口怎么配', '7 号端口的默认值'))
+  check('#140 短标识符「X7」整词命中', hitHasKw('kw3', 'X7 怎么刷', 'X7 的固件版本'))
+  check('#140 边界：X70 不命中 X7（左右须非字母数字）', !hitHasKw('kw4', 'X70 怎么刷', 'X7 的固件版本'))
+  check('#140 纯中文关键词不被子串蹭（#126 结论保持）', !hitHasKw('kw5', '压力测试怎么做', '压力测试的结论'))
+  dbKw.close()
+  closeAllDbs()
+  rmSync(wsKw, { recursive: true, force: true })
+}
 // ── #91：注入=使用。buildHitInjection 后 hit_count/last_accessed_at 要刷新 ──
 {
   const wsU = mkdtempSync(join(tmpdir(), 'mm-usage-'))
@@ -1237,19 +1507,25 @@ check('new session gets hits', inj3 !== null && inj3.text.includes('3081 端口�
   check('#91 hit injection happened', injU !== null && injU.injectedIds.includes(rowU.id))
   const after = dbU.findById(rowU.id)?.row
   check('#91 injection bumps hit_count and last_accessed_at', after?.hit_count === 1 && typeof after?.last_accessed_at === 'number' && after.last_accessed_at > 0, JSON.stringify({ hc: after?.hit_count, la: after?.last_accessed_at }))
-  // 衰减读数换轨：长期在用（last_accessed_at 新）但没人编辑（updated_at 老）的记忆不再被判过期。
+  // 衰减权重换轨（#140，v0.34.0）：内容年龄占 75%、使用年龄占 25%。
+  // 被搜到仍加分，但不再"命中即回满 1.0"——老条目没法靠被反复挖出来长期钉在头部。
   // 需要第二个文档压住 raw≥0.85×max 的"超级匹配豁免"——单文档检索永不衰减。
-  const { search, recencyWeight } = await import('./lib/index.js')
+  const { search, recencyWeight, decayWeight } = await import('./lib/index.js')
   const now = Date.now()
   const strong = { id: 'strong', level: 'fact', title: null, content: '端口约定 端口约定 端口约定', keywords: [], importance: 3, created_at: 0, updated_at: now }
-  const target = (la) => ({ id: 't', level: 'fact', title: null, content: '端口约定 备注说明', keywords: [], importance: 1, created_at: 0, updated_at: now - 90 * 86_400_000, ...(la === undefined ? {} : { last_accessed_at: la }) })
-  const wOf = (la) => search('端口约定', [strong, target(la)], { now, k: 5, explain: true }).find((h) => h.id === 't').explain.recencyWeight
-  const wUsed = wOf(now - 3_600_000) // 1 小时前刚被用过
-  const wNever = wOf(undefined) // 从未被用 → 回退 updated_at（90 天前）
+  const target = (la, upd = now - 90 * 86_400_000) => ({ id: 't', level: 'fact', title: null, content: '端口约定 备注说明', keywords: [], importance: 1, created_at: 0, updated_at: upd, ...(la === undefined ? {} : { last_accessed_at: la }) })
+  const wOf = (la, upd) => search('端口约定', [strong, target(la, upd)], { now, k: 5, explain: true }).find((h) => h.id === 't').explain.recencyWeight
+  const wUsed = wOf(now - 3_600_000) // 90 天前写的，1 小时前刚被用过
+  const wNever = wOf(undefined) // 从未被用 → 使用年龄回退内容年龄
   const wOld = wOf(now - 90 * 86_400_000) // 90 天前用过一次
-  check('#91 decay reads last_accessed_at (used 1h ago → weight 1)', wUsed === 1, String(wUsed))
-  check('#91 never-used falls back to updated_at (90d → 0.15)', wNever === 0.15 && wNever < 1, String(wNever))
-  check('#91 used-90d-ago decays same as never (signal is usage time)', wOld === 0.15, String(wOld))
+  const wFreshContentUsed = wOf(now - 3_600_000, now - 3 * 86_400_000) // 3 天前写的、刚被用过
+  check('#140 decay = 内容年龄(75%) + 使用年龄(25%)：老内容+刚用过 = 0.3625', Math.abs(decayWeight(now, now - 90 * 86_400_000, now - 3_600_000) - 0.3625) < 1e-9, String(wUsed))
+  check('#140 explain 显示四舍五入 3 位（0.3625 → 0.363）', wUsed === 0.363, String(wUsed))
+  check('#140 never-used falls back to content age (90d → 0.15)', Math.abs(wNever - 0.15) < 1e-9 && wNever < 1, String(wNever))
+  check('#140 使用年龄与内容年龄一样旧时无加成 (90d → 0.15)', Math.abs(wOld - 0.15) < 1e-9, String(wOld))
+  check('#140 命中不再回满：老内容即使刚被用也远低于 1', wUsed < 0.5, String(wUsed))
+  check('#140 使用加成有上限 (≤ 25%)', wUsed - wNever <= 0.25 + 1e-9, String(wUsed - wNever))
+  check('#140 新内容+刚用过 = 0.75×0.8+0.25×1 = 0.85', Math.abs(wFreshContentUsed - 0.85) < 1e-9, String(wFreshContentUsed))
   check('#91 recencyWeight tier sanity', recencyWeight(90 * 86_400_000) === 0.15)
   dbU.close()
   rmSync(wsU, { recursive: true, force: true })
@@ -1422,6 +1698,38 @@ const { ctx, tools, handlers } = makeCtx()
 await applyGateOff(ctx, { enabled: true, projectDir: '.meow-memory-next', promptLang: 'zh' })
 check('eight tools registered', tools.length === 8 && ['memory_remember', 'memory_search', 'memory_find_similar', 'memory_read', 'memory_update', 'memory_dream', 'memory_project', 'memory_home']
   .every((name) => tools.some((t) => t.name === name)), `got ${tools.map((t) => t.name).join(',')}`)
+
+// #141：工具名撞车不许掀翻整个插件。
+// 报告人现场：宿主全局工具层同名即抛（dsh-tools NamedEntries），此前一个 register
+// 抛错就整段 apply 中断 → plugin.failed → 注入/检索/反思/dream 全停摆。撞名来源多为
+// 别的插件占了同名全局工具，或本插件被 profile 装了多份；插件侧只做降级 + 记清楚是谁。
+{
+  const warns141 = []
+  const registered141 = []
+  const ctx141 = {
+    logger: { info: () => {}, warn: (m) => warns141.push(String(m)), error: (m) => warns141.push(String(m)) },
+    tools: {
+      register: (t) => {
+        if (t.name === 'memory_search') {
+          throw new Error('tool "memory_search" is already registered (for a per-agent variant, register through that agent\'s `agent.ctx` instead)')
+        }
+        registered141.push(t.name)
+      },
+    },
+    on: () => {},
+    effect: () => () => {},
+    subagents: { start: () => { throw new Error('subagents not expected in tests') } },
+  }
+  let threw141 = false
+  try {
+    await applyGateOff(ctx141, { enabled: true, projectDir: '.meow-memory-next', promptLang: 'zh' })
+  } catch {
+    threw141 = true
+  }
+  check('#141 单个工具撞名不再让 apply 抛错（不再 plugin.failed 全停摆）', threw141 === false)
+  check('#141 其余工具照常注册', registered141.includes('memory_remember') && registered141.includes('memory_dream') && registered141.includes('memory_project') && !registered141.includes('memory_search'), registered141.join(','))
+  check('#141 撞名日志点名是哪个工具', warns141.some((m) => m.includes('memory_search')), warns141.join(' | ').slice(0, 200))
+}
 
 // memory_home 工具：查询 / 非法 target 防误切 / 合法切换（走 switchHomeDir 真链路）
 // DSH_HOME 整块隔离（#70 起切换会写 $DSH_HOME/storages 指针，不许污染真实宿主目录）
@@ -1946,15 +2254,17 @@ check('hit matches llm keywords', hitLlm !== null && hitLlm.text.includes('LLM �
 const hitVoid = buildHitInjection(db2, ws2, 's-void', '好的谢谢', { hitTopK: 3 }, '.meow-memory-next')
 check('void words produce no hit', hitVoid === null || !hitVoid.text.includes('LLM 关键词测试条目'))
 // importance 权重：3 星优先于 1 星（同关键词）
-const impLow = db2.insert({ level: 'fact', content: '低重要度条目', project: null, importance: 1, keywords: ['权重对比'] }).id
-const impHigh = db2.insert({ level: 'fact', content: '高重要度条目', project: null, importance: 3, keywords: ['权重对比'] }).id
-const hitImp = buildHitInjection(db2, ws2, 's-imp', '权重对比', { hitTopK: 3 }, '.meow-memory-next')
+// #126 规则 D：准入需 ≥2 关键词命中，fixture 加第二关键词（单关键词完整命中不再放行）
+const impLow = db2.insert({ level: 'fact', content: '低重要度条目', project: null, importance: 1, keywords: ['权重对比', '排序基准'] }).id
+const impHigh = db2.insert({ level: 'fact', content: '高重要度条目', project: null, importance: 3, keywords: ['权重对比', '排序基准'] }).id
+const hitImp = buildHitInjection(db2, ws2, 's-imp', '权重对比排序', { hitTopK: 3 }, '.meow-memory-next')
 check('importance boosts score', hitImp !== null && hitImp.text.indexOf('高重要度条目') < hitImp.text.indexOf('低重要度条目'))
 db2.update('fact', impLow, { status: 'archived' })
 db2.update('fact', impHigh, { status: 'archived' })
 // 覆盖率：多关键词条目靠单词碰瓷分低（被少关键词条目压过）
-db2.insert({ level: 'fact', content: '单词聚焦条目', project: null, keywords: ['唯一词'] })
-const hitCover = buildHitInjection(db2, ws2, 's-cover', '唯一词', { hitTopK: 3 }, '.meow-memory-next')
+// #126 规则 D：准入需 ≥2 关键词命中——聚焦条目 fixture 同步加第二关键词
+db2.insert({ level: 'fact', content: '单词聚焦条目', project: null, keywords: ['唯一词', '聚焦锚'] })
+const hitCover = buildHitInjection(db2, ws2, 's-cover', '唯一词聚焦', { hitTopK: 3 }, '.meow-memory-next')
 check('coverage favors focused entry', hitCover !== null && hitCover.text.includes('单词聚焦条目') && !hitCover.text.includes('LLM 关键词测试条目'))
 // 不检索本 session 建立的记忆（它们在上下文里，无需命中）
 const selfId = db2.insert({ level: 'fact', content: '本窗口刚写的独有命中词', project: null, source_session: 's-self' }).id
@@ -2092,7 +2402,7 @@ check('snapshot has no legacy prompt separator', !decisionA.messages[0].content[
   )
   const d1 = await extDecision()
   check('#64 未信任：首轮插外部库提示、不插长期记忆', d1.messages.length === 2 &&
-    d1.messages[0].content[0].text.includes('外部记忆库') && d1.messages[0].content[0].text.includes('/meow-trust') &&
+    d1.messages[0].content[0].text.includes('外部记忆库') && d1.messages[0].content[0].text.includes('信任此工作区的记忆库') &&
     !JSON.stringify(d1.messages).includes('===== 长期记忆 ====='))
   const d2 = await extDecision()
   check('#64 未信任：提示只发一次，第二轮静默停用', d2.messages.length === 1 && !JSON.stringify(d2.messages).includes('外部记忆库'))
@@ -2398,6 +2708,160 @@ check('fork session (parentSession without origin) still injects', decisionFork.
   rmSync(wsCap, { recursive: true, force: true })
 }
 
+// ── #138 真用户插话解除整理轮步数上限 ───────────────────────────────────────
+// 报告人场景：整理/反思轮跑到一半用户插话接着干自己的活，那批工具步仍被算进
+// 「整理轮预算」——第 31 步被塞「立即收尾」，第 37 步直接 throw 熔断用户任务。
+// 判据：turn/start 后出现 source.kind='user' 的消息 → 本轮不再是插件轮，上限不再生效。
+{
+  const wsU = mkdtempSync(join(tmpdir(), 'mm-step-user-'))
+  const dbU = getDb(wsU, '.meow-memory-next')
+  const uAgent = { session: { id: 's-user', header: { cwd: wsU, id: 's-user' } }, steer: () => {} }
+  const uRun = () => preStep({ agent: uAgent, signal: new AbortController().signal }, async () => ({ kind: 'enter', messages: [] }))
+  const uOutcome = () => uRun().then((r) => ({ kind: 'ok', r }), (e) => ({ kind: 'threw', e }))
+  dbU.claimDream('s-user', 'user-owner', Date.now(), 30 * 60_000)
+
+  handlers['session/event'](uAgent.session, { type: 'turn/start', data: {} })
+  handlers['session/event'](uAgent.session, { type: 'user/message', data: { content: [{ type: 'text', text: '[meow-memory-next-dream] 整理任务' }] } })
+  let uPre = true
+  for (let i = 0; i < 29; i++) if ((await uOutcome()).kind !== 'ok') { uPre = false; break }
+  check('#138 前置：整理轮前 29 步放行（上限仍然生效的基线）', uPre === true)
+
+  // 真用户插话（source.kind='user'）→ 本轮归属交给用户
+  handlers['session/event'](uAgent.session, { type: 'user/message', data: { content: [{ type: 'text', text: '等一下，先把用户这个 bug 修完' }], source: { kind: 'user' } } })
+
+  // 用户的长任务继续跑 40 步：不该再注入收尾提醒，也不该熔断
+  let uThrew = false
+  let uInjected = 0
+  for (let i = 0; i < 40; i++) {
+    const r = await uOutcome()
+    if (r.kind !== 'ok') { uThrew = true; break }
+    uInjected += r.r.messages.length
+  }
+  check('#138 用户插话后 40 步不再熔断', uThrew === false)
+  check('#138 用户插话后不再注入收尾提醒', uInjected === 0, `injected=${uInjected}`)
+  check('#138 用户插话后 dream 租约未被熔断清掉', dbU.getDreamLease('s-user') !== null)
+
+  // 同轮里下一组 dream marker 到达：不许把用户轮拉回插件轮
+  handlers['session/event'](uAgent.session, { type: 'user/message', data: { content: [{ type: 'text', text: '[meow-memory-next-dream] 下一组' }] } })
+  let uThrew2 = false
+  for (let i = 0; i < 40; i++) if ((await uOutcome()).kind !== 'ok') { uThrew2 = true; break }
+  check('#138 同轮后续 marker 不把用户轮拉回插件轮（仍不熔断）', uThrew2 === false)
+
+  closeAllDbs() // Windows 文件锁
+  rmSync(wsU, { recursive: true, force: true })
+}
+
+// ── #148 整理轮工具被宿主环境整批拒绝 → 首次命中即止损 ────────────────────────
+// 报告人现场（0.35.0）：主上下文 ~81 万 token + 自动审查 → 审查器请求越窗，dream 的
+// 每个工具调用在执行前就被拒（AUTO_REVIEW_FAILED）；模型把失败当普通结果换着法子重试，
+// 每组 30 步、三组 ≈ 10 分钟、99 次调用零执行。此前插件的 context-window 止损只挂在
+// turn/end 的 error 上，这种「每个工具各自失败、整轮正常收尾」的形状完全够不着。
+// 止损：整理轮里 tool/result 首次命中 → 封存租约（不计数、不推进下一组）+ 还原主模型；
+// 下一个 pre-step 直接拒绝本步；普通用户轮 / 用户已接手的轮不受影响。
+{
+  const { isReviewOverflowResult, advanceDream } = await import('./lib/index.js')
+  const ws148 = mkdtempSync(join(tmpdir(), 'mm-148-'))
+  const db148 = getDb(ws148, '.meow-memory-next')
+  const dbg148 = join(ws148, '.meow-memory-next', 'dream-debug.log')
+  let steers148 = 0
+  const a148 = { session: { id: 's-148', header: { cwd: ws148, id: 's-148' } }, steer: () => { steers148++ } }
+  let next148 = 0
+  const run148 = () => preStep({ agent: a148, signal: new AbortController().signal }, async () => { next148++; return { kind: 'enter', messages: [] } })
+    .then(() => 'ok', (e) => `threw: ${String(e?.message ?? e)}`)
+  // dsh 0.3.0-rc.4 实读：dsh-tools 把 pre-execute 的 deny 落成 tool/result（正文 + error.info）
+  const rejectResult = (detail = 'CONTEXT_WINDOW_EXCEEDED: input 1069403 tokens exceeds the window') => ({
+    type: 'tool/result',
+    data: {
+      turn: 1,
+      step: 3,
+      message: { role: 'tool', content: [{ type: 'text', text: `Error: Auto review of tool "memory_search" failed; its body was not executed: auto-review: reviewer ended with error ${detail}` }], isError: true },
+      error: { name: 'AutoReviewFailedError', code: 'AUTO_REVIEW_FAILED' },
+    },
+  })
+  const markerMsg = (marker = 'dream') => ({ type: 'user/message', data: { content: [{ type: 'text', text: `[meow-memory-next-${marker}] 整理任务` }] } })
+
+  // 识别形状
+  check('#148 识别 auto-review 超窗拒绝', isReviewOverflowResult(rejectResult().data) === true)
+  check('#148 旧宿主把完整 error 落进 data.error 也认', isReviewOverflowResult({ ...rejectResult().data, error: { message: 'x', info: { name: 'AutoReviewFailedError', code: 'AUTO_REVIEW_FAILED' } } }) === true)
+  check('#148 审查器的其他失败（可能瞬态）不止损', isReviewOverflowResult(rejectResult('RATE_LIMITED: retry later').data) === false)
+  check('#148 正常的审查拒绝不止损', isReviewOverflowResult({ message: { content: [{ type: 'text', text: 'Error: Auto review denied tool "bash"' }] } }) === false)
+  check('#148 普通工具报错不误伤', isReviewOverflowResult({ message: { content: [{ type: 'text', text: 'Error: CONTEXT_WINDOW_EXCEEDED' }] }, error: { name: 'ContextWindowError', code: 'CONTEXT_WINDOW_EXCEEDED' } }) === false)
+  check('#148 空数据不抛', isReviewOverflowResult(undefined) === false && isReviewOverflowResult(null) === false)
+
+  db148.claimDream('s-148', 'owner-148', Date.now(), 30 * 60_000)
+  check('#148 前置：租约已 claim', db148.getDreamLease('s-148') !== null)
+
+  // 普通用户轮里同样的报错：不止损、不动租约
+  handlers['session/event'](a148.session, { type: 'turn/start', data: {} })
+  handlers['session/event'](a148.session, events.userMsg('继续'))
+  handlers['session/event'](a148.session, rejectResult())
+  check('#148 普通用户轮的同类报错不止损', (await run148()) === 'ok' && db148.getDreamLease('s-148') !== null)
+
+  // 整理轮：拒绝结果到达前照常放行
+  handlers['session/event'](a148.session, { type: 'turn/start', data: {} })
+  handlers['session/event'](a148.session, markerMsg())
+  check('#148 止损前放行', (await run148()) === 'ok')
+
+  // 首个被拒结果到达 → 封存租约（不计数、不释放待重试）
+  handlers['session/event'](a148.session, rejectResult())
+  const win148 = db148.getWindow('s-148')
+  check('#148 首次命中即封存租约（不推进下一组）', db148.getDreamLease('s-148') === null && win148 !== undefined && win148.last_dream_time !== null, JSON.stringify(win148))
+  check('#148 封存日志落 dream-debug.log', existsSync(dbg148) && readFileSync(dbg148, 'utf8').includes('host-reject'))
+  advanceDream(a148, '.meow-memory-next') // 收尾逻辑照常被 turn-stopping 调用：租约已封存 → 不 steer 下一组
+  check('#148 封存后收尾逻辑不再推进下一组', steers148 === 0)
+
+  // 下一个 pre-step 直接拒绝本步（请求不发生）；闩保持
+  next148 = 0
+  const after148 = await run148()
+  check('#148 下一步 pre-step 直接拒绝', after148.startsWith('threw') && after148.includes('#148'), after148)
+  check('#148 拒绝时 next() 未被调用（本步请求未发生）', next148 === 0)
+  check('#148 闩保持：后续步继续拒绝', (await run148()).startsWith('threw'))
+
+  // 重复事件幂等；turn/end error 到达时租约已封存 → 失败分支 'none'，不抛、不重复计数
+  handlers['session/event'](a148.session, rejectResult())
+  check('#148 重复事件幂等', (await run148()).startsWith('threw'))
+  handlers['session/event'](a148.session, { type: 'turn/end', data: { reason: { kind: 'error', error: { message: '[meow-memory-next] 整理轮的工具被宿主在执行前拒绝 (#148)' } } } })
+  check('#148 turn/end error 分支幂等（租约仍为空、不抛）', db148.getDreamLease('s-148') === null)
+
+  // 新轮重置
+  handlers['session/event'](a148.session, { type: 'turn/start', data: {} })
+  check('#148 新轮重置后放行', (await run148()) === 'ok')
+
+  // 用户已接手的轮（#138）：拒绝结果不止损
+  handlers['session/event'](a148.session, { type: 'turn/start', data: {} })
+  handlers['session/event'](a148.session, markerMsg())
+  handlers['session/event'](a148.session, events.userMsg('等一下，先处理用户这个 bug'))
+  handlers['session/event'](a148.session, rejectResult())
+  check('#148 用户已接手的轮不止损', (await run148()) === 'ok')
+
+  // 反思轮（无租约）：闩照常生效
+  handlers['session/event'](a148.session, { type: 'turn/start', data: {} })
+  handlers['session/event'](a148.session, markerMsg('reflect'))
+  handlers['session/event'](a148.session, rejectResult())
+  check('#148 反思轮（无租约）同样中止', (await run148()).startsWith('threw'))
+
+  closeAllDbs() // Windows 文件锁
+  rmSync(ws148, { recursive: true, force: true })
+}
+
+// ── #149 reflectTurns 上限 50 → 500（默认值 7 不变）────────────────────────────
+// 报告人 19 天实测：现场开发环境一个 turn 动辄上百次工具调用，上限 50 顶格时仍有 35.8%
+// 的 turn 触发反思。只放宽可配范围。
+{
+  const { Config } = await import('./lib/index.js')
+  const parse149 = (n) => {
+    try {
+      const out = Config({ enabled: true, projectDir: '.meow-memory-next', promptLang: 'zh', reflectTurns: n })
+      const v = typeof out?.get === 'function' ? out.get() : out
+      return String(v.reflectTurns)
+    } catch (e) { return `threw: ${String(e?.message ?? e).slice(0, 60)}` }
+  }
+  check('#149 reflectTurns=120 可配置', parse149(120) === '120', parse149(120))
+  check('#149 reflectTurns=500 可配置（新上限）', parse149(500) === '500', parse149(500))
+  check('#149 reflectTurns=501 仍被拒', parse149(501).startsWith('threw'), parse149(501))
+  check('#149 默认值 7 不变', parse149(undefined) === '7', parse149(undefined))
+}
+
 // ── #123 id 回执完整化 + 读路径歧义守卫 ─────────────────────────────────────
 {
   const ws123 = mkdtempSync(join(tmpdir(), 'mm-id123-'))
@@ -2488,9 +2952,10 @@ check('fork session (parentSession without origin) still injects', decisionFork.
   const ok1 = buildHitInjection(db122, ws122, 's122-ok1', '棋子本体旋转怎么调整', { hitTopK: 3 }, '.meow-memory-next')
   check('#122 真话题多 token 仍命中', ok1 !== null && ok1.injectedIds.length === 1, JSON.stringify(ok1))
 
-  // 正向回归：2 字关键词全词命中（唯一 token = 完整关键词词项）
+  // 正向回归（#126 规则 D 更新）：2 字关键词完整命中不再构成单点放行（df/idf 实测
+  // 分不出通用词与专有词的完整命中——完整命中通道整体砍掉，宁缺毋滥）
   const ok2 = buildHitInjection(db122, ws122, 's122-ok2', '旋转要调整一下', { hitTopK: 3 }, '.meow-memory-next')
-  check('#122 2 字关键词全词命中保留', ok2 !== null && ok2.injectedIds.length === 1, JSON.stringify(ok2))
+  check('#126 2 字关键词单点完整命中转为拦截', ok2 === null, JSON.stringify(ok2))
 
   // #103 回归：单字符关键词不被 "A，A3" 命中
   const c103 = buildHitInjection(db122, ws122, 's122-103', 'A，A3', { hitTopK: 3 }, '.meow-memory-next')
@@ -2527,7 +2992,7 @@ check('fork session (parentSession without origin) still injects', decisionFork.
       { agent: agent121b, messages: [{ content: [{ type: 'text', text: '你好' }], source: { kind: 'user' } }], turn: 1, step: 1, signal: new AbortController().signal },
       async () => ({ kind: 'enter', messages: [{ content: [{ type: 'text', text: '你好' }], source: { kind: 'user' } }] }),
     )
-    check('#121 只预置 PROJECT.md 仍触发信任门', JSON.stringify(d121b.messages).includes('外部记忆库') && JSON.stringify(d121b.messages).includes('/meow-trust'))
+  check('#121 只预置 PROJECT.md 仍触发信任门', JSON.stringify(d121b.messages).includes('外部记忆库') && JSON.stringify(d121b.messages).includes('信任此工作区的记忆库'))
     rmSync(ws121b, { recursive: true, force: true })
   } finally {
     disableWorkspaceTrust()
@@ -2642,6 +3107,127 @@ const agent19b = {
 }
 stopping({ agent: agent19b, turn: 43, signal: new AbortController().signal })
 check('issue#19 反思轮自身结束不再排', steered19b.length === 0, `got ${steered19b.length}`)
+
+// ── #145 子代理树还在跑时反思记「欠账」，空闲后补做 ───────────────────────────
+// DSH 的 subagent / subagent_fork 工具立即返回：主轮先结束并触发 turn-stopping，子代理
+// 在后台继续——此时排出来的反思轮与还在工作的子代理交错。宿主 subagents.capacityOf(agent)
+// （rc.4 实证：{ running, limit }，子代理结算即归还名额）running > 0 → 不排、记欠账；
+// 之后任一主轮结束时树已空 → 立即补做（不再要求凑满 reflectTurns）。读不到服务/抛错 →
+// 旧逻辑。上面「steer after 7 consecutive tool steps」那组用的 mock ctx 没有 get，
+// 同时覆盖「宿主没有 ctx.get → 旧逻辑」。
+{
+  const { reflectDeferExpired, REFLECT_DEFER_MAX_MS } = await import('./lib/index.js')
+  check('#145 欠账上限 30 分钟', REFLECT_DEFER_MAX_MS === 30 * 60_000)
+  check('#145 未到上限不算过期', reflectDeferExpired(1000, 1000 + 30 * 60_000) === false)
+  check('#145 过了上限算过期', reflectDeferExpired(1000, 1000 + 30 * 60_000 + 1) === true)
+
+  const tree = { running: 0, throws: false }
+  const svc = { lastCaller: undefined, capacityOf: (caller) => { svc.lastCaller = caller; if (tree.throws) throw new Error('agent has no active runtime owner'); return { running: tree.running, limit: 8 } } }
+  const logs145 = []
+  const c145 = makeCtx()
+  const realGet = (name) => (name === 'subagents' ? svc : undefined)
+  c145.ctx.get = realGet
+  c145.ctx.logger.info = (m) => logs145.push(String(m))
+  await applyGateOff(c145.ctx, { enabled: true, projectDir: '.meow-memory-next', promptLang: 'zh' })
+  const stop145 = c145.handlers['agent/turn-stopping']
+  const steps = (n, text = '干活') => [events.turnStart(), events.userMsg(text), ...Array.from({ length: n }, () => events.assistantWithTool('bash'))]
+  const mk145 = (id) => {
+    const sent = []
+    const agent = { session: { header: { cwd: ws, id }, events: [] }, steer: (m) => sent.push(m) }
+    return { agent, sent, end: (evs, turn) => { agent.session.events = evs; stop145({ agent, turn, signal: new AbortController().signal }) } }
+  }
+  const isReflect = (m) => m.content.some((b) => b.type === 'text' && b.text.includes('记忆反思'))
+
+  // 报告人现场：T16 七步达标、子代理还在跑 → 不排；T17 子代理回报轮只有 3 步、树已空 → 立即补发
+  const a = mk145('s145a')
+  tree.running = 3
+  a.end(steps(7), 16)
+  check('#145 达标但子代理树还在跑 → 不排反思', a.sent.length === 0, `got ${a.sent.length}`)
+  check('#145 capacityOf 收到的是主会话 agent', svc.lastCaller === a.agent)
+  check('#145 记欠账有日志', logs145.some((m) => m.includes('reflect deferred') && m.includes('running=3')))
+  const dbg145 = readFileSync(join(ws, '.meow-memory-next', 'dream-debug.log'), 'utf8')
+  check('#145 欠账落 dream-debug.log（真机可查）', dbg145.includes('reflect defer sid=') && dbg145.includes('running=3') && dbg145.includes('(#145)'))
+  tree.running = 0
+  a.end(steps(3, '子代理完成通知'), 17)
+  check('#145 子代理树空闲后的主轮结束 → 补发（不足 7 步也补）', a.sent.length === 1 && isReflect(a.sent[0]), `got ${a.sent.length}`)
+  check('#145 补发日志带等待时长', logs145.some((m) => m.includes('reflect sent as deferred turn') && m.includes('waited=')))
+  stop145({ agent: a.agent, turn: 17, signal: new AbortController().signal })
+  check('#145 同一收尾窗口再触发不重复补发（发送成功即清账）', a.sent.length === 1, `got ${a.sent.length}`)
+  a.end(steps(3, '继续'), 18)
+  check('#145 欠账已清 → 之后恢复按 reflectTurns 计数', a.sent.length === 1, `got ${a.sent.length}`)
+
+  // 树一直忙 → 欠账继续挂着，空了才补
+  const b = mk145('s145b')
+  tree.running = 2
+  b.end(steps(7), 1)
+  tree.running = 1
+  b.end(steps(3), 2)
+  check('#145 树仍忙 → 欠账继续挂着', b.sent.length === 0, `got ${b.sent.length}`)
+  tree.running = 0
+  b.end(steps(1, '后台任务完成'), 3)
+  check('#145 树空了才补发', b.sent.length === 1 && isReflect(b.sent[0]), `got ${b.sent.length}`)
+
+  // 不达标的轮不记欠账（欠账只来自本来就该反思的轮）
+  const c = mk145('s145c')
+  tree.running = 5
+  c.end(steps(3), 1)
+  tree.running = 0
+  c.end(steps(3), 2)
+  check('#145 不达标的轮不记欠账（树忙树闲都一样）', c.sent.length === 0, `got ${c.sent.length}`)
+
+  // 补做轮里 AI 已主动记忆 → 欠账视作已还（同「已主动记忆」守卫的口径）
+  const f = mk145('s145f')
+  tree.running = 1
+  f.end(steps(7), 1)
+  tree.running = 0
+  f.end([...steps(2), events.assistantWithTool('memory_remember')], 2)
+  check('#145 补做轮里 AI 已主动记忆 → 欠账视作已还', f.sent.length === 0, `got ${f.sent.length}`)
+  f.end(steps(3), 3)
+  check('#145 已还的欠账不再补', f.sent.length === 0, `got ${f.sent.length}`)
+
+  // 反思真跑过 → 欠账清零
+  const g = mk145('s145g')
+  tree.running = 1
+  g.end(steps(7), 1)
+  tree.running = 0
+  g.end([...steps(3), events.userMsg('[meow-memory-next-reflect] 反思任务', { kind: 'plugin', plugin: 'meow-memory-next' })], 2)
+  check('#145 反思真跑过 → 欠账清零', g.sent.length === 0, `got ${g.sent.length}`)
+  g.end(steps(3), 3)
+  check('#145 清零后不补', g.sent.length === 0, `got ${g.sent.length}`)
+
+  // 欠账拖过上限仍忙 → 照付（常驻/挂死的子代理不至于让会话从此不反思）
+  const h = mk145('s145h')
+  tree.running = 1
+  h.end(steps(7), 1)
+  const realNow = Date.now
+  Date.now = () => realNow() + 31 * 60_000
+  try { h.end(steps(3), 2) } finally { Date.now = realNow }
+  check('#145 欠账拖过 30 分钟仍忙 → 照付', h.sent.length === 1 && isReflect(h.sent[0]), `got ${h.sent.length}`)
+
+  // 用户按停止的轮不补发（同「不反思」口径），欠账保留到下一个主轮结束
+  const i = mk145('s145i')
+  tree.running = 1
+  i.end(steps(7), 1)
+  tree.running = 0
+  i.end([...steps(3), { type: 'turn/end', data: { reason: { kind: 'aborted' } } }], 2)
+  check('#145 用户中止的轮不补发（欠账保留）', i.sent.length === 0, `got ${i.sent.length}`)
+  i.end(steps(2), 3)
+  check('#145 中止后的下一个主轮结束再补', i.sent.length === 1, `got ${i.sent.length}`)
+
+  // 宿主没有 subagents 服务 / capacityOf 抛错 → fail-open，旧逻辑照常
+  c145.ctx.get = () => undefined
+  tree.running = 9
+  const d = mk145('s145d')
+  d.end(steps(7), 1)
+  check('#145 读不到 subagents 服务 → 旧逻辑照常反思', d.sent.length === 1, `got ${d.sent.length}`)
+  c145.ctx.get = realGet
+  tree.throws = true
+  const e = mk145('s145e')
+  e.end(steps(7), 1)
+  check('#145 capacityOf 抛错 → fail-open 照常反思', e.sent.length === 1, `got ${e.sent.length}`)
+  tree.throws = false
+  tree.running = 0
+}
 
 // 跨 turn 不算：前面 turn 的工具不累计进当前 turn
 const acrossTurns = [events.turnStart(), events.userMsg('干活1'), events.assistantWithTool('bash'), events.turnStart(), events.userMsg('干活2'), events.assistantWithTool('bash')]
@@ -2934,6 +3520,80 @@ check('parseModelSpec blank → undefined', parseModelSpec('') === undefined && 
   rmSync(wsCw, { recursive: true, force: true })
 }
 
+// ── #142：同模型只换思考档位（主 Medium / 整理 Low）——按 DSH 0.3 的时序：claim → current() → pre-step
+{
+  const d = makeCtx()
+  await applyGateOff(d.ctx, { enabled: true, projectDir: '.meow-memory-next', promptLang: 'zh', delegate: { model: 'prov/main', effort: 'low' } })
+  const claimed = d.handlers['agent/inbox/claimed']
+  const status = d.handlers['agent/status']
+  const sessionEvent = d.handlers['session/event']
+  check('#142 hooks registered (claimed/status/session-event)', typeof claimed === 'function' && typeof status === 'function' && typeof sessionEvent === 'function')
+  const memoryMsg = (marker) => ({ content: [{ type: 'text', text: marker }], source: { kind: 'plugin:meow-memory-next' } })
+  const userMsg = { content: [{ type: 'text', text: '你好' }], source: { kind: 'user' } }
+  let cur = { provider: 'prov', model: 'main', reasoningEffort: 'medium' }
+  const selections = []
+  const sid = 's-142a'
+  const agent = {
+    followup: () => {},
+    model: { current: () => ({ ...cur }), select: (s) => { selections.push({ ...s }); cur = { ...s } } },
+    session: { header: { id: sid, cwd: ws } },
+  }
+  const { sendMemoryTurn } = await import('./lib/index.js')
+  // 1) 入队不切档：旧实现会在 enqueue 就 select low，把主会话档位也改掉
+  sendMemoryTurn(agent, memoryMsg('[meow-memory-next-dream] 整理'), ws, '.meow-memory-next', 'tag142')
+  check('#142 enqueue does not pre-switch effort', selections.length === 0 && cur.reasoningEffort === 'medium', JSON.stringify(selections))
+  // 2) 宿主领取整理消息这一刻才降档；路由不动
+  const mem = memoryMsg('[meow-memory-next-dream] 整理')
+  claimed({ agent, message: mem })
+  check('#142 claim switches effort to low, route unchanged', selections.length === 1 && cur.provider === 'prov' && cur.model === 'main' && cur.reasoningEffort === 'low', JSON.stringify(selections))
+  // 同组后续步骤重复领取不重复切
+  claimed({ agent, message: memoryMsg('[meow-memory-next-reflect] 反思') })
+  check('#142 repeated memory claim is a no-op while pending', selections.length === 1)
+  // 3) 整理轮结束（宿主先记 turn/end）→ 立刻还原 Medium
+  sessionEvent({ id: sid, header: { id: sid, cwd: ws } }, { type: 'turn/end', time: Date.now() })
+  check('#142 turn/end restores original effort', selections.length === 2 && cur.reasoningEffort === 'medium' && cur.provider === 'prov' && cur.model === 'main', JSON.stringify(selections.at(-1)))
+  // 4) 普通消息被领取 → 不再是整理档位
+  claimed({ agent, message: userMsg })
+  check('#142 ordinary claim keeps restored effort', cur.reasoningEffort === 'medium' && selections.length === 2)
+  sessionEvent(agent.session, { type: 'step/start', time: Date.now() })
+  // 5) 用户整理期间手动改档（High）→ 结束后以用户为准，不写回 Medium
+  claimed({ agent, message: mem })
+  check('#142 override active before manual selection', cur.reasoningEffort === 'low')
+  agent.model.select({ provider: 'prov', model: 'main', reasoningEffort: 'high' })
+  sessionEvent({ id: sid, header: { id: sid, cwd: ws } }, { type: 'turn/end', time: Date.now() })
+  check('#142 manual effort change during memory turn wins', cur.reasoningEffort === 'high', JSON.stringify(cur))
+  claimed({ agent, message: userMsg })
+  check('#142 user-picked effort survives ordinary claim', cur.reasoningEffort === 'high')
+  sessionEvent(agent.session, { type: 'step/start', time: Date.now() })
+  // 6) 没有 turn/end 的边缘情况（取消/报错）→ idle 兜底还原
+  cur = { provider: 'prov', model: 'main', reasoningEffort: 'medium' }
+  selections.length = 0
+  claimed({ agent, message: mem })
+  status({ agent, status: 'idle' })
+  check('#142 idle fallback restores original effort', selections.length === 2 && cur.reasoningEffort === 'medium', JSON.stringify(selections))
+  // 7) 同批先来整理再来普通消息 → 普通消息优先，立即还原
+  selections.length = 0
+  claimed({ agent, message: mem })
+  claimed({ agent, message: userMsg })
+  check('#142 ordinary message in same batch wins over memory override', cur.reasoningEffort === 'medium' && selections.length === 2 && selections.at(-1).reasoningEffort === 'medium', JSON.stringify(selections))
+  claimed({ agent, message: mem })
+  check('#142 later memory claim in mixed batch cannot lower effort', selections.length === 2 && cur.reasoningEffort === 'medium')
+  sessionEvent(agent.session, { type: 'step/start', time: Date.now() })
+  cur = { provider: 'prov', model: 'main' }
+  claimed({ agent, message: mem })
+  check('#142 explicit low overrides implicit effort', cur.reasoningEffort === 'low')
+  sessionEvent(agent.session, { type: 'turn/end', data: { reason: { kind: 'aborted' } }, time: Date.now() })
+  check('#142 abort restores implicit effort', !('reasoningEffort' in cur))
+  // 8) 模型不同 → 仍走旧的整路由切换（既有 #110 行为）
+  const d2 = makeCtx()
+  await applyGateOff(d2.ctx, { enabled: true, projectDir: '.meow-memory-next', promptLang: 'zh', delegate: { model: 'other/model', effort: 'low' } })
+  let cur2 = { provider: 'prov', model: 'main', reasoningEffort: 'medium' }
+  const sel2 = []
+  const a2 = { followup: () => {}, model: { current: () => ({ ...cur2 }), select: (s) => { sel2.push(s); cur2 = { ...s } } }, session: { header: { id: 's-142b', cwd: ws } } }
+  sendMemoryTurn(a2, memoryMsg('[meow-memory-next-dream] 整理'), ws, '.meow-memory-next', 'tag142b')
+  check('#142 different delegate model keeps legacy route switch', sel2.length === 1 && cur2.model === 'model' && cur2.reasoningEffort === 'low', JSON.stringify(sel2))
+}
+
 // #71：反思/dream 轮结束后的普通请求不得继承 delegate 路由。宿主把每次请求的实际路由写进
 // request/header，modelSelection 投影的 lastUsed 随之变成 delegate；插件必须还原被覆盖的主模型，
 // 且绝不覆盖用户在 dream 期间的选择（用日志里的 model/selection 事件识别）。
@@ -2998,6 +3658,83 @@ check('parseModelSpec blank → undefined', parseModelSpec('') === undefined && 
   const prevTurnReflect = [events.turnStart(), { type: 'user/message', data: { content: [{ type: 'text', text: '[meow-memory-next-reflect] 上一轮反思' }] } }, { type: 'turn/end', data: {} }, events.turnStart(), events.userMsg('新一轮正常对话')]
   check('isMemoryTaskTurn: marker from previous turn does not leak', isMemoryTaskTurn(prevTurnReflect) === false)
   check('isMemoryTaskTurn: no turn/start → false', isMemoryTaskTurn([{ type: 'user/message', data: { content: [{ type: 'text', text: '[meow-memory-next-dream] x' }] } }]) === false)
+}
+
+// ── #146 整理任务消息判定：无 form + 以标记开头 ────────────────────────────────
+// 报告人现场：长期记忆快照的正文引用了 "[meow-memory-next-reflect]"（这套机制很容易被记成
+// 记忆），旧判定「全文包含标记」把每个被快照注入的普通用户轮都当成整理轮：
+// sawReflect=true → 长轮的自动反思被跳过；isMemoryTaskTurn 误命中 → 普通请求按
+// delegate 覆盖模型。任务消息只有一种形态：插件 source、没有 form、以标记开头。
+{
+  const { isMemoryTaskTurn, scanTurn, isMeowTaskMessage } = await import('./lib/index.js')
+  const R = '[meow-memory-next-reflect]'
+  const D = '[meow-memory-next-dream]'
+  const MEOW = { kind: 'plugin:meow-memory-next' }
+  const msg = (text, source) => ({ type: 'user/message', data: { content: [{ type: 'text', text }], source } })
+  const taskReflect = msg(`${R} 反思任务`, MEOW)
+  const taskDream = msg(`${D} 整理任务`, MEOW)
+  const legacySteer = msg(`${D} 旧宿主 steer 帧（无 source）`, undefined)
+  const snapshotQuoting = msg(`===== 长期记忆 =====\n自动反思的消息以 ${R} 开头`, { ...MEOW, form: 'snapshot' })
+  const noticeQuoting = msg(`提示：${D} 是整理任务`, { ...MEOW, form: 'notice' })
+  const userQuoting = events.userMsg(`这个 ${R} 标记是什么意思`)
+  const turnWith = (...msgs) => [events.turnStart(), ...msgs]
+
+  // 判定函数本身
+  check('#146 任务消息：插件 source + 无 form + 以标记开头', isMeowTaskMessage(MEOW, `${R} x`, [R]) === true)
+  check('#146 开头有空白也算', isMeowTaskMessage(MEOW, `  \n${D} x`, [D]) === true)
+  check('#146 退役 source 形态（plugin + 插件名）仍认', isMeowTaskMessage({ kind: 'plugin', plugin: 'meow-memory-next' }, `${R} x`, [R]) === true)
+  check('#146 旧宿主 steer 帧（无 source、以标记开头）仍认', isMeowTaskMessage(undefined, `${D} x`, [D]) === true)
+  check('#146 快照（form=snapshot）引用标记不算', isMeowTaskMessage({ ...MEOW, form: 'snapshot' }, `长期记忆：${R} 是反思标记`, [R]) === false)
+  check('#146 通知（form=notice）引用标记不算', isMeowTaskMessage({ ...MEOW, form: 'notice' }, `${D} 是整理任务`, [D]) === false)
+  check('#146 标记不在开头不算', isMeowTaskMessage(MEOW, `关于 ${R} 的说明`, [R]) === false)
+  check('#146 用户亲手发的引用标记不算', isMeowTaskMessage({ kind: 'user' }, `${R} 我自己打的`, [R]) === false)
+  check('#146 别的插件的消息不算', isMeowTaskMessage({ kind: 'plugin:other' }, `${R} x`, [R]) === false)
+
+  // 两个读侧判定
+  check('#146 isMemoryTaskTurn：快照引用标记的普通用户轮不再误判', isMemoryTaskTurn(turnWith(userQuoting, snapshotQuoting)) === false)
+  check('#146 isMemoryTaskTurn：通知引用标记不算', isMemoryTaskTurn(turnWith(noticeQuoting)) === false)
+  check('#146 isMemoryTaskTurn：真任务消息照常命中', isMemoryTaskTurn(turnWith(taskReflect)) === true && isMemoryTaskTurn(turnWith(taskDream)) === true && isMemoryTaskTurn(turnWith(legacySteer)) === true)
+  check('#146 scanTurn：快照引用标记不再算「本轮已反思」', scanTurn(turnWith(events.assistantWithTool('bash'), snapshotQuoting)).sawReflect === false)
+  check('#146 scanTurn：真反思消息仍算', scanTurn(turnWith(taskReflect)).sawReflect === true)
+
+  // session/event：快照引用标记落盘，不把普通轮拉成「插件轮」（否则吃整理轮步数上限）
+  {
+    const ws146 = mkdtempSync(join(tmpdir(), 'mm-146-'))
+    const a146 = { session: { id: 's-146', header: { cwd: ws146, id: 's-146' } }, steer: () => {} }
+    const passes146 = async () => preStep({ agent: a146, signal: new AbortController().signal }, async () => ({ kind: 'enter', messages: [] })).then(() => true, () => false)
+    handlers['session/event'](a146.session, { type: 'turn/start', data: {} })
+    handlers['session/event'](a146.session, snapshotQuoting)
+    let normalOk = true
+    for (let i = 0; i < 40; i++) if (!(await passes146())) { normalOk = false; break }
+    check('#146 session/event：快照引用标记不算插件轮（40 步不熔断）', normalOk === true)
+    handlers['session/event'](a146.session, { type: 'turn/start', data: {} })
+    handlers['session/event'](a146.session, taskDream)
+    let capFired = false
+    for (let i = 0; i < 40; i++) if (!(await passes146())) { capFired = true; break }
+    check('#146 session/event：真任务消息仍算插件轮（步数上限照常生效）', capFired === true)
+    closeAllDbs() // Windows 文件锁
+    rmSync(ws146, { recursive: true, force: true })
+  }
+
+  // 工具侧（editHistory 场景）：快照引用标记的普通轮，写入出处仍是 jot
+  {
+    const wsET = mkdtempSync(join(tmpdir(), 'mm-146-tools-'))
+    const dbET = new MemoryDb(memoryDbPath(wsET)) // 测试先建库：信任门若开着会判「非本机创建」，下面显式信任
+    trustWorkspace(wsET)
+    const regT = []
+    const modET = await import('./lib/index.js')
+    modET.registerMemoryTools((t) => regT.push(t), '.meow-memory-next')
+    const rememberT = Object.fromEntries(regT.map((t) => [t.name, t]))['memory_remember']
+    const sidET = 'session-abcdef12-3333-4444-5555-666666666666'
+    const execET = (evT) => ({ agent: { session: { header: { id: sidET, cwd: wsET }, events: evT } } })
+    const rT = await rememberT.execute({ content: '部署端口是 3081', project: 'p', keywords: ['k'], importance: 2 }, execET([{ type: 'turn/start' }, userQuoting, snapshotQuoting]))
+    check('#146 editHistory：快照引用标记的普通轮，写入出处仍是 jot', dbET.findById(rT.id).row.editHistory_infoFrom === 'jot-remember-abcdef12-turn(1)', dbET.findById(rT.id).row.editHistory_infoFrom)
+    const rT2 = await rememberT.execute({ content: '整理轮里新建的条目', project: 'p', keywords: ['k'], importance: 2 }, execET([{ type: 'turn/start' }, taskDream]))
+    check('#146 editHistory：真整理轮照常记 turnRange', dbET.findById(rT2.id).row.editHistory_infoFrom === 'dream-remember-abcdef12-turnRange(1,1)', dbET.findById(rT2.id).row.editHistory_infoFrom)
+    dbET.close()
+    closeAllDbs()
+    rmSync(wsET, { recursive: true, force: true })
+  }
 }
 
 // ═══════════════════════ /dream 用户命令（dsh 命令平面） ═══════════════════════
@@ -3066,8 +3803,9 @@ check('parseModelSpec blank → undefined', parseModelSpec('') === undefined && 
     return d
   }
   await applyGateOff(ctxCmd, { enabled: true })
-  // #64 起同一注册点还挂 /meow-trust（信任门恢复命令）——两条都该在。
-  check('/dream + /meow-trust auto-registered via commands service', registeredC.length === 2 && registeredC[0].name === 'dream' && registeredC[1].name === 'meow-trust',
+  // #64 的信任入口 2026-12-14 迁到工作区「…」菜单（client-trust-menu.ts），
+  // 命令平面只剩 /dream 一条。
+  check('/dream auto-registered via commands service', registeredC.length === 1 && registeredC[0].name === 'dream',
     JSON.stringify(registeredC.map((d) => d.name)))
 }
 
@@ -3407,6 +4145,132 @@ rmSync(wsNoDb, { recursive: true, force: true })
   const l2 = lazyRes()
   lazyLate({ headers: { host: '127.0.0.1:19387' } }, l2)
   check('#78 lazy: 服务晚到 → 该请求起自动升级官方闸', l1.statusCode === null && l2.statusCode === 403)
+}
+
+// ═══════════════════════ QQ 桥接来源也触发记忆注入（2026-12-20） ═══════════════════════
+{
+  const mm = await import('./lib/index.js')
+  const { isUserFacingMessage, isUserSourceKind, isUserFacingEvent } = mm
+  // 1) 判定函数单测
+  check('QQ: kind=user 算用户消息', isUserSourceKind('user') === true)
+  check('QQ: kind=plugin:dsh-qq-bridge 算用户消息', isUserSourceKind('plugin:dsh-qq-bridge') === true)
+  check('QQ: 其他插件 kind 不算用户消息', isUserSourceKind('plugin:meow-memory-next') === false && isUserSourceKind('system-one') === false && isUserSourceKind('plugin') === false && isUserSourceKind(undefined) === false)
+  check('QQ: isUserFacingMessage 认 user / QQ 桥接', isUserFacingMessage({ source: { kind: 'user' } }) === true && isUserFacingMessage({ source: { kind: 'plugin:dsh-qq-bridge' }, content: [{ type: 'text', text: '[QQ · 私聊] Alisa：在吗' }] }) === true)
+  check('QQ: 旧版桥接 {kind:plugin,plugin:qq-bridge} 也算', isUserFacingMessage({ source: { kind: 'plugin', plugin: 'qq-bridge' }, content: [{ type: 'text', text: '[QQ · 私聊] x' }] }) === true)
+  check('QQ: 出站被拒回注不算用户消息', isUserFacingMessage({ source: { kind: 'plugin:dsh-qq-bridge' }, content: [{ type: 'text', text: '[QQ 出站被拒] 本条（tool）未发到 QQ。' }] }) === false)
+  check('QQ: team-orchestrator relay / system-one notice 不算', isUserFacingMessage({ source: { kind: 'team-orchestrator', form: 'relay' }, content: [{ type: 'text', text: 'x' }] }) === false && isUserFacingMessage({ source: { kind: 'system-one', form: 'notice' }, content: [{ type: 'text', text: 'y' }] }) === false)
+  check('QQ: isUserFacingEvent 只认 user/message', isUserFacingEvent({ type: 'user/message', data: { source: { kind: 'plugin:dsh-qq-bridge' }, content: [{ type: 'text', text: 'hi' }] } }) === true && isUserFacingEvent({ type: 'assistant/message', data: { source: { kind: 'user' } } }) === false)
+
+  // 2) 首轮：QQ 唤醒的新会话，首条 QQ 消息 → 注入长期记忆快照，且原始 QQ 消息保持原样
+  const qqWs = mkdtempSync(join(tmpdir(), 'mm-qq-'))
+  // 预置一条 user 画像记忆：空库时首轮只走「首次建库提示」，有内容才会注入长期记忆快照
+  getDb(qqWs, '.meow-memory-next').insert({ level: 'user', content: '元首通过 QQ 远程派活，QQ 是主通道', project: null })
+  const qqAgent = { session: { header: { cwd: qqWs, id: 'qq-session-1' }, events: [] }, steer: () => {} }
+  const qqSource = { kind: 'plugin:dsh-qq-bridge' }
+  const qqFirst = { content: [{ type: 'text', text: '[QQ · 私聊] Alisa：帮我看看记忆注入' }], source: qqSource }
+  const dQq1 = await preStep(
+    { agent: qqAgent, messages: [qqFirst], turn: 1, step: 1, signal: new AbortController().signal },
+    async () => ({ kind: 'enter', messages: [qqFirst] }),
+  )
+  check('QQ 首轮：注入长期记忆快照', dQq1.messages.length === 2 && dQq1.messages[0].source.kind === 'plugin:meow-memory-next' && dQq1.messages[0].source.form === 'snapshot' && dQq1.messages[0].content[0].text.includes('===== 长期记忆 =====') && dQq1.messages[1] === qqFirst)
+
+  // 3) 第二条 QQ 消息：走关键词命中链路（同会话已有记忆命中测试关键词）
+  const qqDb = getDb(qqWs, '.meow-memory-next')
+  qqDb.insert({ level: 'fact', content: 'QQ 注入回归关键词 zebra-qq-42', project: 'dsh', keywords: ['zebra', 'qq', '42', '注入', '回归'] })
+  setCurrentProject(qqWs, 'qq-session-1', 'dsh', '.meow-memory-next')
+  const qqSecond = { content: [{ type: 'text', text: 'zebra-qq-42 是什么' }], source: qqSource }
+  const dQq2 = await preStep(
+    { agent: qqAgent, messages: [qqSecond], turn: 2, step: 1, signal: new AbortController().signal },
+    async () => ({ kind: 'enter', messages: [qqSecond] }),
+  )
+  check('QQ 第二轮：命中链路注入相关记忆', dQq2.messages.length === 2 && dQq2.messages[0].source.kind === 'plugin:meow-memory-next' && dQq2.messages[0].source.form === 'snapshot' && dQq2.messages[0].content[0].text.includes('可能相关的记忆，仅供参考：') && dQq2.messages[0].content[0].text.includes('zebra-qq-42') && dQq2.messages[1] === qqSecond)
+
+  // 4) 纯插件消息轮（出站被拒回注 / team relay / 工具轮）不触发注入
+  const dropNotice = { content: [{ type: 'text', text: '[QQ 出站被拒] 本条（tool）未发到 QQ。原因：too-long' }], source: qqSource }
+  const dDrop = await preStep(
+    { agent: qqAgent, messages: [dropNotice], turn: 3, step: 1, signal: new AbortController().signal },
+    async () => ({ kind: 'enter', messages: [dropNotice] }),
+  )
+  check('QQ 回注 notice 不触发注入', dDrop.messages.length === 1 && dDrop.messages[0] === dropNotice)
+  const relayMsg = { content: [{ type: 'text', text: '[tk-1] ready：做完了' }], source: { kind: 'team-orchestrator', form: 'relay' } }
+  const dRelay = await preStep(
+    { agent: qqAgent, messages: [relayMsg], turn: 3, step: 2, signal: new AbortController().signal },
+    async () => ({ kind: 'enter', messages: [relayMsg] }),
+  )
+  check('团队 relay 不触发注入', dRelay.messages.length === 1 && dRelay.messages[0] === relayMsg)
+
+  // 5) 进程重启后恢复：日志里已有 QQ 用户消息 → 不再注入首轮快照，走命中链路
+  const qqResumeAgent = { session: { header: { cwd: qqWs, id: 'qq-session-resume' }, events: [{ type: 'user/message', data: { source: qqSource, content: [{ type: 'text', text: '[QQ · 私聊] 之前' }] } }] }, steer: () => {} }
+  setCurrentProject(qqWs, 'qq-session-resume', 'dsh', '.meow-memory-next')
+  const qqResumeMsg = { content: [{ type: 'text', text: 'zebra-qq-42' }], source: qqSource }
+  const dQqResume = await preStep(
+    { agent: qqResumeAgent, messages: [qqResumeMsg], turn: 5, step: 1, signal: new AbortController().signal },
+    async () => ({ kind: 'enter', messages: [qqResumeMsg] }),
+  )
+  check('QQ 恢复会话：跳过首轮快照，命中链路照跑', dQqResume.messages.length === 2 && dQqResume.messages[0].content[0].text.includes('可能相关的记忆，仅供参考：') && !dQqResume.messages[0].content[0].text.includes('===== 长期记忆 =====') && dQqResume.messages[0].content[0].text.includes('zebra-qq-42'))
+
+  // 6) isMemoryTaskTurn：QQ 消息里引用 marker 文本不得被误判为整理轮
+  const qqMarkerTurn = [events.turnStart(), { type: 'user/message', data: { source: qqSource, content: [{ type: 'text', text: '[QQ · 私聊] 元首：[meow-memory-next-dream] 这段文字只是引用' }] } }]
+  check('QQ 消息引用 dream marker 不被误判整理轮', mm.isMemoryTaskTurn(qqMarkerTurn) === false)
+  const meowMarkerTurn = [events.turnStart(), { type: 'user/message', data: { source: { kind: 'plugin:meow-memory-next' }, content: [{ type: 'text', text: '[meow-memory-next-dream] 真正的整理轮' }] } }]
+  check('插件自身 dream 轮仍判为整理轮', mm.isMemoryTaskTurn(meowMarkerTurn) === true)
+
+  closeAllDbs()
+  try { rmSync(qqWs, { recursive: true, force: true }) } catch { /* 占用则留给系统清理 */ }
+}
+
+// ── v0.34.0 迁移安全：老库（无 last_verified_at 列）补列 + 回填，且不碰任何已有数据 ──
+{
+  const wsMig = mkdtempSync(join(tmpdir(), 'mm-migrate-'))
+  const pathMig = memoryDbPath(wsMig)
+  let target
+  {
+    const db = new MemoryDb(pathMig)
+    target = db.insert({ level: 'fact', content: '老库条目', project: 'dsh', source_session: 's-old', keywords: ['老库'] })
+    db.insert({ level: 'topic', content: '老库话题', title: '老话题', project: 'dsh', source_session: 's-old' })
+    // 外部导入可能留下 REAL 时间戳：迁移要能截断成毫秒整数，不能因此把开库搞崩
+    const realRow = db.insert({ level: 'fact', content: 'REAL 时间戳条目', project: 'dsh', source_session: 's-old' })
+    db.db.prepare('UPDATE fact SET updated_at = ? WHERE id = ?').run(1234.5, realRow.id)
+    db.db.prepare('UPDATE fact SET updated_at = ? WHERE id = ?').run(11111, target.id)
+    db.db.prepare('UPDATE topic SET updated_at = ?').run(22222)
+    // 模拟 0.33.x 的老库结构：只删掉新列，其它列与数据原样（等同用户升级前的库）
+    for (const lv of ['soul', 'user', 'project', 'fact', 'lesson', 'topic', 'rules']) {
+      db.db.exec(`ALTER TABLE ${lv} DROP COLUMN last_verified_at`)
+    }
+    db.close()
+  }
+  const db2 = new MemoryDb(pathMig)
+  const f2 = db2.findById(target.id).row
+  check('migrate: 补列并按 updated_at 回填 last_verified_at', f2.last_verified_at === 11111 && f2.updated_at === 11111, `verified=${f2.last_verified_at} updated=${f2.updated_at}`)
+  check('migrate: 回填不碰正文/归属/状态等既有数据', f2.content === '老库条目' && f2.project === 'dsh' && f2.status === 'active' && f2.keywords.join() === '老库')
+  check('migrate: 每一层都回填（topic 同口径）', db2.list('topic')[0].last_verified_at === 22222)
+  const realAfter = db2.db.prepare(`SELECT typeof(last_verified_at) AS t, last_verified_at AS v FROM fact WHERE content = 'REAL 时间戳条目'`).get()
+  check('migrate: REAL 时间戳截断成整数、不阻断迁移', realAfter?.t === 'integer' && realAfter?.v === 1234, JSON.stringify(realAfter))
+  const freshRow = db2.insert({ level: 'fact', content: '新代码写入的条目', project: 'dsh' })
+  check('migrate: 新写入条目 last_verified_at = null（从没复查过）', db2.findById(freshRow.id).row.last_verified_at === null)
+  db2.close()
+  // 幂等：再次打开不能把"没复查过"的 NULL 又回填成 updated_at
+  const db3 = new MemoryDb(pathMig)
+  check('migrate: 再次打开幂等（老条目值不变、新条目仍为 null）',
+    db3.findById(target.id).row.last_verified_at === 11111 && db3.findById(freshRow.id).row.last_verified_at === null)
+  check('migrate: 表结构完整可用（写入/读取往返）', (() => {
+    const r = db3.insert({ level: 'lesson', content: '迁移后写入', project: 'dsh', corrected: 1 })
+    const back = db3.findById(r.id).row
+    return back.content === '迁移后写入' && back.last_verified_at === null && back.corrected === 1
+  })())
+  // 并发补列：另一实例抢先补上时 ALTER 会抛 "duplicate column name"，必须视为成功而不是把开库搞崩
+  check('migrate: 重复补列幂等（duplicate column 不抛）',
+    db3.addColumn('fact', 'probe_col', 'TEXT') === true && db3.addColumn('fact', 'probe_col', 'TEXT') === false)
+  // 迁移函数本身再跑一次（列已存在）：只开事务复查、不改值、不抛
+  let reRunOk = true
+  try {
+    db3.migrateLastVerified('fact')
+  } catch {
+    reRunOk = false
+  }
+  check('migrate: 迁移函数可重入且不改已有值', reRunOk && db3.findById(target.id).row.last_verified_at === 11111)
+  db3.close()
+  rmSync(wsMig, { recursive: true, force: true })
 }
 
 // 信任门隔离收尾（#64）：env 装回、临时 home 清掉。
